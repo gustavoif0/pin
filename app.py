@@ -312,6 +312,7 @@ class Janela(QMainWindow):
         super().__init__()
         self.setWindowTitle("Liberação de PIN — SIMNAC/SUFRAMA")
         self.resize(1500, 900)
+        st.garantir_estrutura()
         self.empresas = st.carregar_empresas()
         self.dados_emp = {}
         self.nota_atual = None

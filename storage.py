@@ -52,6 +52,18 @@ def _garantir_pastas() -> None:
     EMPRESAS_DIR.mkdir(parents=True, exist_ok=True)
 
 
+def garantir_estrutura() -> None:
+    """
+    Cria dados/, dados/empresas/ e os JSON básicos se não existirem.
+    A pasta dados/ não vai para o repositório (dados sensíveis), então num clone novo
+    ela não existe — o app monta a estrutura vazia na primeira execução.
+    """
+    _garantir_pastas()
+    for arq, vazio in ((ARQ_INSCRICOES, []), (ARQ_ACOMPANHAMENTO, {})):
+        if not arq.exists():
+            _gravar_json(arq, vazio)
+
+
 def _ler_json(caminho: Path, padrao):
     try:
         with open(caminho, "r", encoding="utf-8") as f:
