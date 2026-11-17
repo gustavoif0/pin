@@ -4,20 +4,17 @@ na pasta da empresa: dados/empresas/<inscrição>/XML/<chave>.xml
 
 Adaptado do script de download das NF-e vinculadas aos MDF-e:
   1. Abre o "Envio em Lote" e cola as chaves em lotes de 20
-  2. Clica em "Processar", espera e clica em "Baixar todos"
-  3. Extrai os ZIP, identifica a chave de cada XML (nome do arquivo ou <chNFe>/Id="NFe…")
-  4. Move o XML para a pasta da empresa e registra a data/hora do download
-Arquivos que não são XML (DANFE em PDF etc.) são descartados.
+  2. Clica em "Processar N chaves" e espera o "Concluído: X de Y"
+  3. Clica em "XMLs (N)". O site gera cada XML no navegador (blob) e dispara o download;
+     o robô intercepta esse download e lê o conteúdo direto da página, então o arquivo
+     não passa pela pasta Downloads (funciona também com o navegador oculto)
+  4. Confere a chave dentro do XML, grava em XML/<chave>.xml e registra a data/hora
 Só são consultadas as chaves cujo XML ainda não está na pasta.
 """
 from __future__ import annotations
 
-import os
 import re
-import shutil
 import time
-import zipfile
-from pathlib import Path
 from typing import Callable
 
 from selenium.webdriver.common.action_chains import ActionChains
@@ -29,7 +26,6 @@ from simnac_scraper import Cancelado, carregar_config, criar_driver
 
 URL = "https://consultadanfe.com/"
 TAMANHO_LOTE = 20
-EXT_PARCIAL = (".crdownload", ".tmp", ".partial")
 RE_CHAVE44 = re.compile(r"(?<!\d)(\d{44})(?!\d)")
 
 # Cada elemento tem uma lista de localizadores, testados em ordem (os de texto primeiro,
@@ -43,7 +39,8 @@ XPATH = {
     "aba_chaves": [
         f"//button[contains({_T},'chaves de acesso')]",
     ],
-    "cookies_aceitar": [
+    "cookies": [
+        f"//button[contains({_T},'rejeitar opcionais')]",
         f"//button[contains({_T},'aceitar') or contains({_T},'aceito') or contains({_T},'concordo') "
         f"or contains({_T},'entendi') or contains({_T},'accept')]",
         f"//a[contains({_T},'aceitar') or contains({_T},'aceito') or contains({_T},'concordo')]",
@@ -53,19 +50,15 @@ XPATH = {
         f"//button[contains({_T},'processar')]",
         "/html/body/div[2]/div[2]/div/div[3]/button[2]",
     ],
-    "btn_baixar_todos": [
-        f"//button[contains({_T},'baixar todos') or contains({_T},'baixar tudo')]",
-        "/html/body/div[2]/div[2]/div/div[2]/div[3]/div[1]/div[1]/button",
-    ],
-    "btn_fechar": [
-        "//*[@role='dialog']//button[@aria-label='Close' or @aria-label='Fechar' or @aria-label='close']",
-        "//*[@role='dialog']//button[.//*[name()='svg']][normalize-space(.)='']",
-        "/html/body/div[2]/div[2]/button",
+    # Botão que aparece após o processamento: "XMLs (3)"
+    "btn_xmls": [
+        "//button[starts-with(normalize-space(.),'XMLs (')]",
     ],
 }
 
 # Acha a caixa de chaves DENTRO do popup: sobe a partir do botão "Processar" até o bloco que
-# contém uma textarea e confere (elementFromPoint) que ela está na frente da tela.
+# contém uma textarea e confere (elementFromPoint) que ela está na frente da tela,
+# e não a textarea da página, atrás do fundo escuro do popup.
 _JS_TEXTAREA_POPUP = r"""
 const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const btn = [...document.querySelectorAll('button')]
@@ -77,7 +70,7 @@ while ((el = el.parentElement)) {
         if (!vis(t)) return false;
         const r = t.getBoundingClientRect();
         const topo = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(20, r.height / 2));
-        return topo && (topo === t || t.contains(topo));
+        return !topo || topo === t || t.contains(topo);   // null = fora da área visível
     });
     if (alvo) return alvo;
 }
@@ -98,6 +91,37 @@ t.dispatchEvent(new Event('change', { bubbles: true }));
 """
 
 
+# Intercepta o download dos XML: o site cria um Blob, gera a URL com createObjectURL e
+# clica num <a download="<chave>.xml">. Guardamos o texto em window.__xmlsCapturados.
+_JS_CAPTURAR = r"""
+window.__xmlsCapturados = {};
+if (!window.__capturaXmlInstalada) {
+    window.__capturaXmlInstalada = true;
+    window.__blobsXml = {};
+    const criar = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = function (o) { const u = criar(o); window.__blobsXml[u] = o; return u; };
+    const clicar = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+        const b = window.__blobsXml[this.href];
+        if (b && /\.xml$/i.test(this.download || '')) {
+            const nome = this.download;
+            b.text().then(t => { window.__xmlsCapturados[nome] = t; });
+            return;   // não abre o diálogo/arquivo de download
+        }
+        return clicar.apply(this, arguments);
+    };
+}
+"""
+
+# Texto de status do lote: "Concluído: 3 de 3 com sucesso"
+_JS_STATUS_LOTE = r"""
+const b = [...document.querySelectorAll('button')].find(x => /^\s*XMLs \(/.test(x.innerText || ''));
+const m = (document.body.innerText || '').match(/Conclu[ií]do:\s*(\d+)\s*de\s*(\d+)/i);
+const n = b ? parseInt((b.innerText.match(/\((\d+)\)/) || [0, 0])[1], 10) : null;
+return {ok: m ? +m[1] : null, total: m ? +m[2] : null, xmls: n};
+"""
+
+
 class ErroDownloadXML(Exception):
     pass
 
@@ -109,33 +133,6 @@ def _chave_em(texto: str, alvo: set[str]) -> str | None:
     return next((c for c in achadas if c in alvo), None) or next((c for c in achadas if c[20:22] == "55"), None)
 
 
-def chave_do_xml(caminho: Path, alvo: set[str]) -> str | None:
-    chave = _chave_em(caminho.name, alvo)
-    if chave:
-        return chave
-    try:
-        xml = caminho.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return None
-    m = re.search(r"<chNFe>(\d{44})</chNFe>", xml) or re.search(r'Id="NFe(\d{44})"', xml)
-    return m.group(1) if m else _chave_em(xml, alvo)
-
-
-def _extrair_zips(pasta: Path, log) -> None:
-    achou = True
-    while achou:
-        achou = False
-        for z in list(pasta.rglob("*.zip")):
-            try:
-                with zipfile.ZipFile(z) as arq:
-                    arq.extractall(z.with_suffix(""))
-                z.unlink()
-                achou = True
-            except zipfile.BadZipFile:
-                log(f"   ⚠ ZIP inválido: {z.name}")
-                z.unlink(missing_ok=True)
-
-
 # --------------------------------------------------------------------- robô
 class BaixadorXML:
     def __init__(self, log: Callable[[str], None] = print, cancelado: Callable[[], bool] = lambda: False,
@@ -145,9 +142,8 @@ class BaixadorXML:
         self.headless = headless
         cfg = carregar_config()
         self.timeout_processamento = int(cfg.get("timeout_xml_lote_seg", 300))
-        self.timeout_download = int(cfg.get("timeout_xml_download_seg", 240))
+        self.timeout_download = int(cfg.get("timeout_xml_download_seg", 60))
         self.driver = None
-        self.pasta_temp: Path | None = None
 
     # ------------------------------------------------------------ utilidades
     def _checar_cancelamento(self):
@@ -180,7 +176,7 @@ class BaixadorXML:
 
     def _fechar_cookies(self):
         try:
-            el = self._achar("cookies_aceitar", timeout=0)
+            el = self._achar("cookies", timeout=0)
             self.driver.execute_script("arguments[0].click();", el)
             time.sleep(1)
         except Exception:
@@ -195,15 +191,9 @@ class BaixadorXML:
             time.sleep(0.5)
         raise TimeoutError("Caixa de chaves do Envio em Lote não encontrada.")
 
-    def _limpar_temp(self):
-        shutil.rmtree(self.pasta_temp, ignore_errors=True)
-        self.pasta_temp.mkdir(parents=True, exist_ok=True)
-
     # ---------------------------------------------------------------- etapas
-    def _iniciar(self, pasta_temp: Path):
-        self.pasta_temp = pasta_temp
-        self._limpar_temp()
-        self.driver = criar_driver(headless=self.headless, pasta_download=str(pasta_temp))
+    def _iniciar(self):
+        self.driver = criar_driver(headless=self.headless)
         self.driver.get(URL)
         time.sleep(4)
 
@@ -258,63 +248,61 @@ class BaixadorXML:
         if str(len(chaves)) not in btn.text:                    # botão mostra "Processar 20 chaves"
             raise ErroDownloadXML(f"Chaves não reconhecidas pelo site — botão mostra '{btn.text.strip()}'.")
 
-    def _aguardar_processamento(self):
+    def _aguardar_processamento(self, qtd: int) -> dict:
+        """Espera o "Concluído: X de Y" e o botão "XMLs (N)"."""
         inicio = time.time()
         while time.time() - inicio < self.timeout_processamento:
             self._checar_cancelamento()
-            try:
-                btn = self._achar("btn_baixar_todos", timeout=0)
-                if btn.is_enabled() and "process" not in btn.text.lower():
-                    time.sleep(2)
-                    return
-            except Exception:
-                pass
-            time.sleep(2)
+            stt = self.driver.execute_script(_JS_STATUS_LOTE) or {}
+            if stt.get("total") == qtd and stt.get("xmls") is not None:
+                return stt
+            if stt.get("total") == qtd and stt.get("ok") == 0:
+                return stt                      # concluiu sem nenhum sucesso
+            time.sleep(1.5)
         raise ErroDownloadXML(f"o site não terminou de processar o lote em {self.timeout_processamento}s")
 
-    def _aguardar_downloads(self) -> int:
+    def _capturar_xmls(self, esperado: int) -> dict[str, str]:
+        """Clica em "XMLs (N)" e devolve {nome_arquivo: conteúdo} capturados da página."""
+        self.driver.execute_script(_JS_CAPTURAR)
+        self._clicar("btn_xmls")
         inicio, ultimo, estavel_desde = time.time(), -1, time.time()
+        capt = {}
         while time.time() - inicio < self.timeout_download:
             self._checar_cancelamento()
-            arqs = [a for a in os.listdir(self.pasta_temp) if (self.pasta_temp / a).is_file()]
-            parciais = [a for a in arqs if a.lower().endswith(EXT_PARCIAL)]
-            completos = len(arqs) - len(parciais)
-            if completos != ultimo or parciais:
-                ultimo, estavel_desde = completos, time.time()
-            elif completos > 0 and time.time() - estavel_desde >= 6:
-                return completos
-            time.sleep(1)
-        return len([a for a in os.listdir(self.pasta_temp) if not a.lower().endswith(EXT_PARCIAL)])
+            capt = self.driver.execute_script("return window.__xmlsCapturados || {};") or {}
+            if len(capt) != ultimo:
+                ultimo, estavel_desde = len(capt), time.time()
+            if len(capt) >= esperado or (capt and time.time() - estavel_desde >= 5):
+                break
+            time.sleep(0.7)
+        return capt
 
-    def _fechar_modal(self):
-        try:
-            el = self._achar("btn_fechar", timeout=5)
-            self.driver.execute_script("arguments[0].click();", el)
-        except Exception:
-            try:
-                self.driver.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
-            except Exception:
-                pass
-        time.sleep(1.5)
-
-    def _organizar(self, empresa: dict, alvo: set[str]) -> set[str]:
-        """Move cada XML baixado para dados/empresas/<inscrição>/XML/<chave>.xml."""
-        _extrair_zips(self.pasta_temp, self.log)
+    def _salvar(self, empresa: dict, capturados: dict[str, str], alvo: set[str]) -> set[str]:
+        """Grava cada XML em dados/empresas/<inscrição>/XML/<chave>.xml."""
         destino = st.pasta_xml(empresa)
         salvas = set()
-        for f in self.pasta_temp.rglob("*"):
-            if not f.is_file() or f.suffix.lower() != ".xml":
-                continue
-            chave = chave_do_xml(f, alvo)
-            if not chave or chave not in alvo:
+        for nome, conteudo in capturados.items():
+            m = re.search(r"<chNFe>(\d{44})</chNFe>", conteudo) or re.search(r'Id="NFe(\d{44})"', conteudo)
+            chave = m.group(1) if m else _chave_em(nome, alvo)
+            if not chave or chave not in alvo or "<nfeProc" not in conteudo and "<NFe" not in conteudo:
+                self.log(f"   ⚠ arquivo ignorado: {nome}")
                 continue
             final = destino / f"{chave}.xml"
-            shutil.move(str(f), final)
+            final.write_text(conteudo, encoding="utf-8")
             st.registrar_xml(empresa, chave, final)
             salvas.add(chave)
         return salvas
 
     # ------------------------------------------------------------------ fluxo
+    def _processar_lote(self, empresa: dict, lote: list[str]) -> set[str]:
+        self._abrir_envio_lote()
+        self._colar_chaves(lote)
+        self._clicar("btn_processar")
+        stt = self._aguardar_processamento(len(lote))
+        if not stt.get("xmls"):
+            raise ErroDownloadXML(f"o site não encontrou nenhuma das {len(lote)} NF-e do lote")
+        return self._salvar(empresa, self._capturar_xmls(stt["xmls"]), set(lote))
+
     def baixar(self, empresa: dict, chaves: list[str]) -> tuple[set[str], list[str]]:
         """Baixa os XML das chaves informadas. Retorna (chaves salvas, chaves que faltaram)."""
         chaves = [c for c in dict.fromkeys(st.so_digitos(c) for c in chaves) if len(c) == 44]
@@ -324,28 +312,23 @@ class BaixadorXML:
         self.log(f"Baixando XML de {len(chaves)} NF-e no consultadanfe.com ({len(lotes)} lote(s))…")
         salvas: set[str] = set()
         try:
-            self._iniciar(st.pasta_empresa(empresa) / "_temp_download_xml")
+            self._iniciar()
             for n, lote in enumerate(lotes, 1):
-                self._checar_cancelamento()
-                self._limpar_temp()
-                try:
-                    self._abrir_envio_lote()
-                    self._colar_chaves(lote)
-                    self._clicar("btn_processar")
-                    self._aguardar_processamento()
-                    self._clicar("btn_baixar_todos")
-                    self._aguardar_downloads()
-                    ok = self._organizar(empresa, set(lote))
-                    salvas |= ok
-                    self.log(f"   Lote {n}/{len(lotes)}: {len(ok)}/{len(lote)} XML salvos")
-                except Cancelado:
-                    raise
-                except Exception as e:
-                    self.log(f"   ⚠ Lote {n}/{len(lotes)} com erro: {str(e).splitlines()[0] if str(e) else e}")
-                    self.driver.get(URL)
-                    time.sleep(4)
-                finally:
-                    self._fechar_modal()
+                for tentativa in (1, 2):          # um lote com erro é tentado mais uma vez
+                    self._checar_cancelamento()
+                    try:
+                        if n > 1 or tentativa > 1:
+                            self.driver.get(URL)  # página limpa para cada lote
+                            time.sleep(3)
+                        ok = self._processar_lote(empresa, lote)
+                        salvas |= ok
+                        self.log(f"   Lote {n}/{len(lotes)}: {len(ok)}/{len(lote)} XML salvos")
+                        break
+                    except Cancelado:
+                        raise
+                    except Exception as e:
+                        msg = str(e).splitlines()[0] if str(e) else type(e).__name__
+                        self.log(f"   ⚠ Lote {n}/{len(lotes)} (tentativa {tentativa}) com erro: {msg}")
         finally:
             self.fechar()
         faltando = [c for c in chaves if c not in salvas]
@@ -358,5 +341,3 @@ class BaixadorXML:
             except Exception:
                 pass
             self.driver = None
-        if self.pasta_temp:
-            shutil.rmtree(self.pasta_temp, ignore_errors=True)

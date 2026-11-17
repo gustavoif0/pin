@@ -170,7 +170,7 @@ return {detalhe: det, itens: itens, itens_tem_proxima: !!prox && !prox.classList
 # ---------------------------------------------------------------------- config
 def carregar_config() -> dict:
     padrao = {"navegador": "edge", "driver_path": "", "headless": False, "timeout_login_seg": 180,
-              "baixar_xml": True, "timeout_xml_lote_seg": 300, "timeout_xml_download_seg": 240}
+              "baixar_xml": True, "timeout_xml_lote_seg": 300, "timeout_xml_download_seg": 60}
     caminho = pasta_base() / "config.json"
     try:
         with open(caminho, "r", encoding="utf-8") as f:
@@ -183,7 +183,7 @@ def carregar_config() -> dict:
     return padrao
 
 
-def criar_driver(headless: bool | None = None, manter_aberto: bool = False, pasta_download: str | None = None):
+def criar_driver(headless: bool | None = None, manter_aberto: bool = False):
     cfg = carregar_config()
     headless = cfg.get("headless", False) if headless is None else headless
     nav = (cfg.get("navegador") or "edge").lower()
@@ -205,23 +205,7 @@ def criar_driver(headless: bool | None = None, manter_aberto: bool = False, past
         opts.add_argument("--headless=new")
     if manter_aberto:
         opts.add_experimental_option("detach", True)
-    if pasta_download:
-        opts.add_experimental_option("prefs", {
-            "download.default_directory": pasta_download,
-            "download.prompt_for_download": False,
-            "download.directory_upgrade": True,
-            "safebrowsing.enabled": True,
-            "plugins.always_open_pdf_externally": True,
-            # permite "fazer o download de vários arquivos" sem perguntar
-            "profile.default_content_setting_values.automatic_downloads": 1,
-        })
-    driver = cls(service=svc, options=opts)
-    if pasta_download:
-        try:  # necessário no modo oculto (headless)
-            driver.execute_cdp_cmd("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": pasta_download})
-        except Exception:
-            pass
-    return driver
+    return cls(service=svc, options=opts)
 
 
 # ---------------------------------------------------------------------- robô
