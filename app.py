@@ -17,12 +17,12 @@ import traceback
 from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListView, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter,
-    QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 import storage as st
@@ -110,6 +110,47 @@ class Item(QTableWidgetItem):
             return a < b
         except TypeError:
             return str(a) < str(b)
+
+
+class DelegadoLinhaSelecionada(QStyledItemDelegate):
+    """Destaca a linha selecionada sem trocar a cor de fundo (que indica a prioridade):
+    texto em negrito e maior, e borda verde contornando a linha."""
+
+    COR_BORDA = QColor(VERDE)
+
+    def initStyleOption(self, opt, index):
+        super().initStyleOption(opt, index)
+        if opt.state & QStyle.State_Selected:
+            f = QFont(opt.font); f.setBold(True); f.setPointSizeF(f.pointSizeF() + 1)
+            opt.font = f
+            opt.state &= ~(QStyle.State_Selected | QStyle.State_HasFocus)
+
+    def sizeHint(self, option, index):
+        """Reserva largura para o texto em negrito/maior, para a linha selecionada não ficar cortada."""
+        tam = super().sizeHint(option, index)
+        txt = str(index.data() or "")
+        f = QFont(option.font); f.setBold(True); f.setPointSizeF(f.pointSizeF() + 1)
+        extra = QFontMetrics(f).horizontalAdvance(txt) - option.fontMetrics.horizontalAdvance(txt)
+        tam.setWidth(tam.width() + max(extra, 0) + 4)
+        return tam
+
+    def paint(self, painter, option, index):
+        selecionada = bool(option.state & QStyle.State_Selected)
+        super().paint(painter, option, index)
+        if not selecionada:
+            return
+        r = option.rect
+        tabela = self.parent()
+        ultima = max((c for c in range(index.model().columnCount()) if not tabela.isColumnHidden(c)), default=0)
+        painter.save()
+        painter.setPen(QPen(self.COR_BORDA, 2))
+        painter.drawLine(r.left(), r.top() + 1, r.right(), r.top() + 1)
+        painter.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
+        if index.column() == 0:
+            painter.drawLine(r.left() + 1, r.top(), r.left() + 1, r.bottom())
+        if index.column() == ultima:
+            painter.drawLine(r.right(), r.top(), r.right(), r.bottom())
+        painter.restore()
 
 
 def chave_data(txt):
@@ -341,6 +382,8 @@ class Janela(QMainWindow):
         hh.setSectionResizeMode(QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(4, QHeaderView.Interactive)
         hh.resizeSection(4, 260)
+        self.tabela.setItemDelegate(DelegadoLinhaSelecionada(self.tabela))
+        self.tabela.verticalHeader().setDefaultSectionSize(28)  # espaço para a fonte maior da linha selecionada
         self.tabela.itemSelectionChanged.connect(self._selecionar_nota)
         split.addWidget(self.tabela)
         split.addWidget(self._painel_detalhe())
