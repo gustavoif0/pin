@@ -12,18 +12,17 @@ Abas:
 from __future__ import annotations
 
 import getpass
-import re
 import sys
 import traceback
 from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListView, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter,
-    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 import storage as st
@@ -62,6 +61,17 @@ QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 2px 8px; color: 
 QComboBox QAbstractItemView::item:hover {{ background: #e6f0ea; color: {VERDE}; }}
 QComboBox QAbstractItemView::item:selected {{ background: #d1e7da; color: {VERDE}; font-weight: 600; }}
 """
+
+
+def icone_copiar(cor="#374151"):
+    """Ícone de copiar (duas folhas sobrepostas) desenhado na hora — não depende de arquivo/fonte."""
+    pm = QPixmap(18, 18); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor(cor), 1.6)); p.setBrush(QColor("white"))
+    p.drawRoundedRect(2.5, 2.5, 9, 10, 1.5, 1.5)
+    p.drawRoundedRect(6.5, 5.5, 9, 10, 1.5, 1.5)
+    p.end()
+    return QIcon(pm)
 
 
 class ListaSuspensa(QComboBox):
@@ -601,7 +611,7 @@ class Janela(QMainWindow):
 
         campos = [
             ("PIN", g.get("PIN")),
-            ("Nº Chave de Acesso", " ".join(re.findall(r".{1,4}", st.so_digitos(d.get("Nº Chave de Acesso"))))),
+            ("Nº Chave de Acesso", st.so_digitos(d.get("Nº Chave de Acesso"))),
             ("Situação", d.get("Situação")), ("CNPJ Remetente", g.get("CNPJ do remetente")),
             ("UF Origem", d.get("UF Origem") or g.get("UF")),
             ("Data de Emissão", g.get("Data de Emissão")), ("Valor Total Nota", g.get("Valor da Nota")),
@@ -617,7 +627,10 @@ class Janela(QMainWindow):
         ]
         for i, (k, v) in enumerate(campos):
             lk = QLabel(k + ":"); lk.setStyleSheet("color:#6b7280;")
-            lv = QLabel(v or "—"); lv.setWordWrap(True); lv.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            if k == "Nº Chave de Acesso" and v:
+                lv = self._campo_chave(v)
+            else:
+                lv = QLabel(v or "—"); lv.setWordWrap(True); lv.setTextInteractionFlags(Qt.TextSelectableByMouse)
             self.d_grid.addWidget(lk, i, 0, Qt.AlignTop); self.d_grid.addWidget(lv, i, 1)
         if nota.get("erro_detalhe"):
             le = QLabel("⚠ Detalhe não lido: " + nota["erro_detalhe"]); le.setStyleSheet("color:#b91c1c;")
@@ -640,6 +653,21 @@ class Janela(QMainWindow):
                     self.d_itens.setItem(r, c, QTableWidgetItem(it.get(k, "")))
             self.d_itens.resizeColumnsToContents()
 
+    def _campo_chave(self, chave):
+        """Chave de acesso (44 dígitos, sem espaço) com botão de copiar ao lado."""
+        w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(4)
+        lv = QLabel(chave); lv.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lv.setStyleSheet("font-family: Consolas, 'Courier New', monospace;")
+        bt = QToolButton(); bt.setIcon(icone_copiar()); bt.setAutoRaise(True); bt.setCursor(Qt.PointingHandCursor)
+        bt.setToolTip("Copiar chave de acesso")
+        bt.clicked.connect(lambda: self._copiar_texto(chave, "Chave copiada"))
+        h.addWidget(lv); h.addWidget(bt); h.addStretch()
+        return w
+
+    def _copiar_texto(self, texto, msg):
+        QGuiApplication.clipboard().setText(texto)
+        self.statusBar().showMessage(f"{msg}: {texto}", 3000)
+
     def _salvar_acao(self):
         if not self.nota_atual:
             return
@@ -651,9 +679,9 @@ class Janela(QMainWindow):
 
     def _copiar_chave(self):
         if self.nota_atual:
-            ch = self.nota_atual.get("detalhe", {}).get("Nº Chave de Acesso", "")
-            QGuiApplication.clipboard().setText(ch)
-            self.statusBar().showMessage(f"Chave copiada: {ch}", 3000)
+            ch = st.so_digitos(self.nota_atual.get("detalhe", {}).get("Nº Chave de Acesso"))
+            if ch:
+                self._copiar_texto(ch, "Chave copiada")
 
     # ----------------------------------------------------------- visão geral
     def _preencher_geral(self):
