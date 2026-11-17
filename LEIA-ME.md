@@ -20,6 +20,8 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 | `config.json` | `navegador` (`edge`/`chrome`), `driver_path` (vazio = baixa automático), `headless`, `timeout_login_seg`, `baixar_xml` (`true`/`false`) |
 
 > A pasta `dados/` tem login, senha e notas das empresas: está no `.gitignore` e **nunca** deve ir para o repositório.
+> Num clone novo ela não existe: ao abrir, o app cria `dados/`, `dados/empresas/`, `Inscricoes_Suframa.json` (`[]`)
+> e `acompanhamento.json` (`{}`) vazios — é só cadastrar as empresas na aba **Empresas**.
 
 ## Regras do painel
 - Prioridade segue a legenda do SIMNAC: **< 30 dias** para a vistoria = crítica (vermelho), **< 60 dias** = atenção (amarelo).
@@ -30,7 +32,8 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 
 ## XML das NF-e
 - Ao atualizar uma empresa, depois de ler o SIMNAC o robô baixa no **consultadanfe.com** (Envio em Lote, 20 chaves
-  por vez) o XML das notas que ainda não estão na pasta da empresa. Notas que já têm XML são puladas.
+  por vez → botão **XMLs**) o XML das notas que ainda não estão na pasta da empresa e já grava em
+  `dados/empresas/<inscrição>/XML/<chave>.xml` (não passa pela pasta Downloads). Notas que já têm XML são puladas.
 - No detalhe da nota, o bloco **XML da NF-e** mostra a data/hora do download e os botões **Abrir XML** e **Abrir pasta**.
 - Se algum XML não vier, a aba **Log** lista as chaves; a próxima atualização tenta de novo só essas.
 
