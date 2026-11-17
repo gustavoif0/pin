@@ -190,7 +190,7 @@ class Worker(QObject):
                                   progresso=self.progresso.emit, headless=self.headless)
                 info, notas = robo.executar_empresa(emp)
                 dados = st.salvar_extracao(emp, info, notas)
-                self.log.emit(f"✔ {len(notas)} nota(s) salvas em {st.arquivo_dados_empresa(emp).name}")
+                self.log.emit(f"✔ {len(notas)} nota(s) salvas em {st.arquivo_dados_empresa(emp)}")
                 self.empresa_concluida.emit(emp, dados)
             except Cancelado as e:
                 self.log.emit(f"✖ {e}")
@@ -796,7 +796,7 @@ class Janela(QMainWindow):
             return
         e = self.empresas[r]
         if QMessageBox.question(self, "Excluir", f"Excluir {e['Empresa']} do cadastro?\n"
-                                "(O histórico de notas extraídas continua guardado na pasta dados/empresas.)"
+                                "(O histórico de notas e os XML continuam guardados na pasta dados/empresas.)"
                                 ) == QMessageBox.Yes:
             del self.empresas[r]; st.salvar_empresas(self.empresas); self._recarregar_combo()
 

@@ -5,7 +5,8 @@ Estrutura de pastas (ao lado do app):
     dados/
         Inscricoes_Suframa.json          -> cadastro das empresas (Empresa, Inscricao Suframa, Login, Senha)
         acompanhamento.json              -> status interno de cada nota (ações da equipe)
-        empresas/<inscricao>.json        -> notas extraídas do SIMNAC + data/hora da última atualização
+        empresas/<inscricao>/            -> uma pasta por empresa
+            notas.json                   -> notas extraídas do SIMNAC + data/hora da última atualização
 """
 from __future__ import annotations
 
@@ -127,8 +128,19 @@ def chave_empresa(empresa: dict) -> str:
     return so_digitos(empresa.get("Inscricao Suframa")) or re.sub(r"\W+", "_", empresa.get("Empresa", "sem_nome"))
 
 
+def pasta_empresa(empresa: dict) -> Path:
+    """Pasta da empresa: dados/empresas/<inscrição>/ (criada na hora, migrando o formato antigo)."""
+    pasta = EMPRESAS_DIR / chave_empresa(empresa)
+    pasta.mkdir(parents=True, exist_ok=True)
+    legado = EMPRESAS_DIR / f"{chave_empresa(empresa)}.json"   # formato antigo: um .json solto por empresa
+    novo = pasta / "notas.json"
+    if legado.is_file() and not novo.exists():
+        legado.replace(novo)
+    return pasta
+
+
 def arquivo_dados_empresa(empresa: dict) -> Path:
-    return EMPRESAS_DIR / f"{chave_empresa(empresa)}.json"
+    return pasta_empresa(empresa) / "notas.json"
 
 
 def carregar_dados_empresa(empresa: dict) -> dict:
@@ -193,9 +205,12 @@ def salvar_extracao(empresa: dict, info_portal: dict, notas_novas: list[dict]) -
 
 
 def renomear_dados_empresa(antiga: dict, nova: dict) -> None:
-    """Se a inscrição mudar na edição, leva o arquivo de dados junto."""
-    a, b = arquivo_dados_empresa(antiga), arquivo_dados_empresa(nova)
-    if a != b and a.exists() and not b.exists():
+    """Se a inscrição mudar na edição, leva a pasta da empresa junto."""
+    a = pasta_empresa(antiga)
+    b = EMPRESAS_DIR / chave_empresa(nova)
+    if a != b and not (b.exists() and any(b.iterdir())):
+        if b.exists():
+            b.rmdir()
         a.replace(b)
 
 
