@@ -1,0 +1,17 @@
+# Dados das empresas (logins, senhas, notas e XMLs) — nunca versionar
+dados/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Saídas geradas pelo app
+*.xlsx
+
+# Sistema / editores
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
