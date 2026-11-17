@@ -22,7 +22,7 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter,
+    QListView, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -55,7 +55,32 @@ QTableWidget {{ gridline-color: #e5e7eb; selection-background-color: #cfe8da; se
 QGroupBox {{ font-weight: 600; border: 1px solid #d1d5db; border-radius: 6px; margin-top: 10px; padding-top: 8px; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {VERDE}; }}
 QLineEdit, QComboBox, QPlainTextEdit {{ padding: 4px; border: 1px solid #cbd5e1; border-radius: 4px; background: white; }}
+QComboBox {{ combobox-popup: 0; color: #111827; }}
+QComboBox QAbstractItemView {{ background: white; color: #111827; border: 1px solid #94a3b8; outline: 0;
+                               selection-background-color: #e6f0ea; selection-color: {VERDE}; padding: 2px; }}
+QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 2px 8px; color: #111827; background: white; }}
+QComboBox QAbstractItemView::item:hover {{ background: #e6f0ea; color: {VERDE}; }}
+QComboBox QAbstractItemView::item:selected {{ background: #d1e7da; color: {VERDE}; font-weight: 600; }}
 """
+
+
+class ListaSuspensa(QComboBox):
+    """Lista que nunca corta o texto das opções: alarga o popup até caber a maior."""
+
+    def showPopup(self):
+        v = self.view()
+        v.setMinimumWidth(max(self.width(), v.sizeHintForColumn(0) + 40))
+        super().showPopup()
+
+
+def lista_suspensa(itens=()):
+    """QComboBox com lista própria: abre abaixo do campo mostrando todas as opções
+    (o padrão do estilo Fusion cobre o campo e deixa a opção sob o mouse branca/apagada)."""
+    cb = ListaSuspensa()
+    cb.setView(QListView())
+    cb.setMaxVisibleItems(15)
+    cb.addItems(list(itens))
+    return cb
 
 
 # ============================================================ itens de tabela
@@ -243,7 +268,7 @@ class Janela(QMainWindow):
         tit = QLabel("Liberação de PIN"); tit.setStyleSheet("color:white; font-size:14pt; font-weight:700;")
         lay.addWidget(tit); lay.addSpacing(20)
         lb = QLabel("Empresa:"); lb.setStyleSheet("color:white;"); lay.addWidget(lb)
-        self.combo = QComboBox(); self.combo.setMinimumWidth(320)
+        self.combo = lista_suspensa(); self.combo.setMinimumWidth(320)
         self.combo.currentIndexChanged.connect(self._trocar_empresa)
         lay.addWidget(self.combo)
         self.lb_atualizacao = QLabel(""); self.lb_atualizacao.setStyleSheet("color:#fdc302; font-weight:600;")
@@ -284,8 +309,8 @@ class Janela(QMainWindow):
 
         filtros = QHBoxLayout()
         self.f_busca = QLineEdit(); self.f_busca.setPlaceholderText("Buscar NF, remetente, CNPJ, PIN, chave…")
-        self.f_prior = QComboBox(); self.f_prior.addItems(["Todas as prioridades"] + [v[2] for v in CORES.values()])
-        self.f_status = QComboBox(); self.f_status.addItems(["Todos os status"] + st.STATUS_INTERNOS)
+        self.f_prior = lista_suspensa(["Todas as prioridades"] + [v[2] for v in CORES.values()])
+        self.f_status = lista_suspensa(["Todos os status"] + st.STATUS_INTERNOS)
         self.f_fora = QCheckBox("Mostrar notas que saíram do portal")
         for x in (self.f_busca, self.f_prior, self.f_status, self.f_fora):
             (x.textChanged if isinstance(x, QLineEdit) else
@@ -326,7 +351,7 @@ class Janela(QMainWindow):
 
         # ---- ação da equipe
         g = QGroupBox("Ação da equipe"); fl = QFormLayout(g)
-        self.a_status = QComboBox(); self.a_status.addItems(st.STATUS_INTERNOS)
+        self.a_status = lista_suspensa(st.STATUS_INTERNOS)
         self.a_resp = QLineEdit()
         self.a_obs = QPlainTextEdit(); self.a_obs.setFixedHeight(70)
         self.a_salvar = QPushButton("Salvar ação"); self.a_salvar.setObjectName("primario")
