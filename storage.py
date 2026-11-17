@@ -7,6 +7,8 @@ Estrutura de pastas (ao lado do app):
         acompanhamento.json              -> status interno de cada nota (ações da equipe)
         empresas/<inscricao>/            -> uma pasta por empresa
             notas.json                   -> notas extraídas do SIMNAC + data/hora da última atualização
+            XML/<chave>.xml              -> XML das NF-e baixados
+            xml_downloads.json           -> data/hora do download de cada XML
 """
 from __future__ import annotations
 
@@ -143,6 +145,12 @@ def arquivo_dados_empresa(empresa: dict) -> Path:
     return pasta_empresa(empresa) / "notas.json"
 
 
+def pasta_xml(empresa: dict) -> Path:
+    p = pasta_empresa(empresa) / "XML"
+    p.mkdir(exist_ok=True)
+    return p
+
+
 def carregar_dados_empresa(empresa: dict) -> dict:
     return _ler_json(arquivo_dados_empresa(empresa), {})
 
@@ -212,6 +220,51 @@ def renomear_dados_empresa(antiga: dict, nova: dict) -> None:
         if b.exists():
             b.rmdir()
         a.replace(b)
+
+
+# ---------------------------------------------------------------------- XML
+def _arq_registro_xml(empresa: dict) -> Path:
+    return pasta_empresa(empresa) / "xml_downloads.json"
+
+
+def carregar_registro_xml(empresa: dict) -> dict:
+    return _ler_json(_arq_registro_xml(empresa), {})
+
+
+def registrar_xml(empresa: dict, chave: str, arquivo: Path) -> None:
+    reg = carregar_registro_xml(empresa)
+    reg[chave] = {"arquivo": arquivo.name, "baixado_em": agora_iso()}
+    _gravar_json(_arq_registro_xml(empresa), reg)
+
+
+def xml_da_nota(empresa: dict, chave: str, registro: dict | None = None) -> tuple[Path | None, str | None]:
+    """(caminho do XML, data/hora ISO do download) — ou (None, None) se ainda não foi baixado."""
+    chave = so_digitos(chave)
+    if len(chave) != 44:
+        return None, None
+    registro = carregar_registro_xml(empresa) if registro is None else registro
+    pasta = pasta_xml(empresa)
+    r = registro.get(chave)
+    if r and (pasta / r["arquivo"]).is_file():
+        return pasta / r["arquivo"], r.get("baixado_em")
+    # XML colocado na pasta à mão (ou registro perdido): usa a data do arquivo
+    for f in pasta.glob(f"*{chave}*.xml"):
+        return f, datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%dT%H:%M:%S")
+    return None, None
+
+
+def chaves_sem_xml(empresa: dict, dados: dict | None = None) -> list[str]:
+    """Chaves (44 dígitos) das notas ainda no portal cujo XML não está na pasta da empresa."""
+    dados = carregar_dados_empresa(empresa) if dados is None else dados
+    registro = carregar_registro_xml(empresa)
+    faltando = []
+    for n in dados.get("notas", []):
+        if not n.get("presente_no_portal", True):
+            continue
+        ch = so_digitos(n.get("detalhe", {}).get("Nº Chave de Acesso"))
+        if len(ch) == 44 and ch not in faltando and xml_da_nota(empresa, ch, registro)[0] is None:
+            faltando.append(ch)
+    return faltando
 
 
 # ------------------------------------------------------------- acompanhamento

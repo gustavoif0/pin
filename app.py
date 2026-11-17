@@ -16,8 +16,8 @@ import sys
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
@@ -192,6 +192,8 @@ class Worker(QObject):
                 dados = st.salvar_extracao(emp, info, notas)
                 self.log.emit(f"✔ {len(notas)} nota(s) salvas em {st.arquivo_dados_empresa(emp)}")
                 self.empresa_concluida.emit(emp, dados)
+                robo.fechar(); robo = None
+                self._baixar_xmls(emp, dados)
             except Cancelado as e:
                 self.log.emit(f"✖ {e}")
                 self.empresa_erro.emit(emp, str(e))
@@ -203,6 +205,33 @@ class Worker(QObject):
                 if robo:
                     robo.fechar()
         self.terminou.emit()
+
+    def _baixar_xmls(self, emp, dados):
+        """Baixa o XML das notas que ainda não têm o arquivo na pasta da empresa."""
+        from simnac_scraper import Cancelado, carregar_config
+        if not carregar_config().get("baixar_xml", True):
+            return
+        chaves = st.chaves_sem_xml(emp, dados)
+        if not chaves:
+            self.log.emit("✔ XML: todas as notas já têm o XML na pasta da empresa.")
+            return
+        from xml_downloader import BaixadorXML
+        try:
+            salvas, faltando = BaixadorXML(log=self.log.emit, cancelado=lambda: self._cancelar,
+                                           headless=self.headless).baixar(emp, chaves)
+        except Cancelado:
+            raise
+        except Exception as e:
+            msg = str(e).splitlines()[0] if str(e) else type(e).__name__
+            self.log.emit(f"✖ XML: {msg}\n{traceback.format_exc(limit=3)}")
+            self.empresa_erro.emit(emp, f"download dos XML — {msg}")
+            return
+        self.log.emit(f"✔ XML: {len(salvas)} baixado(s) em {st.pasta_xml(emp)}")
+        if faltando:
+            self.log.emit(f"⚠ XML não encontrado para {len(faltando)} nota(s) (tenta de novo na próxima atualização):\n   "
+                          + "\n   ".join(faltando))
+            self.empresa_erro.emit(emp, f"{len(faltando)} XML não baixado(s) — veja a aba Log")
+        self.empresa_concluida.emit(emp, st.carregar_dados_empresa(emp))
 
 
 class WorkerAbrir(QObject):
@@ -286,6 +315,7 @@ class Janela(QMainWindow):
         self.empresas = st.carregar_empresas()
         self.dados_emp = {}
         self.nota_atual = None
+        self.xml_atual = None
         self.thread = None
         self.worker = None
         self.usuario = getpass.getuser()
@@ -418,6 +448,14 @@ class Janela(QMainWindow):
         fl.addRow(bts); fl.addRow(self.a_hist)
         lay.addWidget(g)
         self.grupo_acao = g
+
+        # ---- XML da NF-e
+        gx = QGroupBox("XML da NF-e"); hx = QHBoxLayout(gx)
+        self.x_info = QLabel(""); self.x_info.setWordWrap(True)
+        self.bt_xml = QPushButton("Abrir XML"); self.bt_xml.clicked.connect(self._abrir_xml)
+        self.bt_pasta_xml = QPushButton("Abrir pasta"); self.bt_pasta_xml.clicked.connect(self._abrir_pasta_xml)
+        hx.addWidget(self.x_info, 1); hx.addWidget(self.bt_xml); hx.addWidget(self.bt_pasta_xml)
+        lay.addWidget(gx)
 
         # ---- dados da nota
         g2 = QGroupBox("Dados da NF-e (Visualizar Itens)")
@@ -627,6 +665,7 @@ class Janela(QMainWindow):
                 it.widget().deleteLater()
         self.d_itens.clear(); self.d_itens.setRowCount(0); self.d_itens.setColumnCount(0)
         self.d_info.clear()
+        self._atualizar_xml(nota)
         if not nota:
             self.d_titulo.setText("Selecione uma nota"); self.d_badge.setText(""); self.a_hist.setText("")
             self._habilitar_detalhe(False)
@@ -695,6 +734,40 @@ class Janela(QMainWindow):
                 for c, k in enumerate(cols):
                     self.d_itens.setItem(r, c, QTableWidgetItem(it.get(k, "")))
             self.d_itens.resizeColumnsToContents()
+
+    def _atualizar_xml(self, nota):
+        """Mostra se o XML da nota já está na pasta da empresa e quando foi baixado."""
+        emp = self._empresa_sel()
+        caminho, em = (None, None)
+        chave = st.so_digitos((nota or {}).get("detalhe", {}).get("Nº Chave de Acesso"))
+        if nota and emp and chave:
+            caminho, em = st.xml_da_nota(emp, chave)
+        self.xml_atual = caminho
+        if not nota:
+            self.x_info.setText(""); self.x_info.setStyleSheet("")
+        elif caminho:
+            self.x_info.setText(f"✔ Baixado em {st.formatar_data_hora(em)}")
+            self.x_info.setStyleSheet(f"color:{VERDE}; font-weight:600;")
+            self.x_info.setToolTip(str(caminho))
+        else:
+            self.x_info.setText("XML ainda não baixado — será baixado na próxima atualização da empresa."
+                                if chave else "Sem chave de acesso: não é possível baixar o XML.")
+            self.x_info.setStyleSheet("color:#6b7280;")
+            self.x_info.setToolTip("")
+        self.bt_xml.setEnabled(caminho is not None)
+        self.bt_pasta_xml.setEnabled(bool(nota and emp))
+
+    def _abrir_xml(self):
+        if self.xml_atual and self.xml_atual.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.xml_atual)))
+        else:
+            QMessageBox.warning(self, "XML", "O arquivo XML não foi encontrado na pasta da empresa.")
+            self._atualizar_xml(self.nota_atual)
+
+    def _abrir_pasta_xml(self):
+        emp = self._empresa_sel()
+        if emp:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(st.pasta_xml(emp))))
 
     def _campo_chave(self, chave):
         """Chave de acesso (44 dígitos, sem espaço) com botão de copiar ao lado."""
