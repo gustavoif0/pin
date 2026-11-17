@@ -1,0 +1,6 @@
+{
+  "navegador": "edge",
+  "driver_path": "",
+  "headless": false,
+  "timeout_login_seg": 180
+}

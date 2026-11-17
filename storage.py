@@ -1,0 +1,254 @@
+"""
+storage.py — leitura/escrita dos arquivos JSON do app Liberação de PIN.
+
+Estrutura de pastas (ao lado do app):
+    dados/
+        Inscricoes_Suframa.json          -> cadastro das empresas (Empresa, Inscricao Suframa, Login, Senha)
+        acompanhamento.json              -> status interno de cada nota (ações da equipe)
+        empresas/<inscricao>.json        -> notas extraídas do SIMNAC + data/hora da última atualização
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+
+
+def pasta_base() -> Path:
+    """Pasta do app (funciona também empacotado com PyInstaller)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+DADOS = pasta_base() / "dados"
+EMPRESAS_DIR = DADOS / "empresas"
+ARQ_INSCRICOES = DADOS / "Inscricoes_Suframa.json"
+ARQ_ACOMPANHAMENTO = DADOS / "acompanhamento.json"
+
+CAMPOS_EMPRESA = ["Empresa", "Inscricao Suframa", "Login", "Senha"]
+
+STATUS_INTERNOS = [
+    "Pendente",
+    "Em análise",
+    "Aguardando transporte",
+    "Dados de transporte informados",
+    "Recebimento confirmado",
+    "Recusar NF-e",
+    "NF-e recusada",
+    "Concluído",
+]
+
+
+# ----------------------------------------------------------------- utilidades
+def _garantir_pastas() -> None:
+    EMPRESAS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _ler_json(caminho: Path, padrao):
+    try:
+        with open(caminho, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return padrao
+    except json.JSONDecodeError:
+        # arquivo corrompido: guarda uma cópia e segue com o padrão
+        caminho.replace(caminho.with_suffix(".corrompido.json"))
+        return padrao
+
+
+def _gravar_json(caminho: Path, dados) -> None:
+    """Gravação atômica (evita arquivo pela metade se o app fechar no meio)."""
+    _garantir_pastas()
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=caminho.parent, suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(dados, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, caminho)
+
+
+def agora_iso() -> str:
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def formatar_data_hora(iso: str | None) -> str:
+    if not iso:
+        return "nunca atualizado"
+    try:
+        return datetime.fromisoformat(iso).strftime("%d/%m/%Y %H:%M")
+    except ValueError:
+        return iso
+
+
+def so_digitos(txt: str | None) -> str:
+    return re.sub(r"\D", "", txt or "")
+
+
+def br_para_float(txt: str | None) -> float:
+    """'42.200,00' -> 42200.0"""
+    t = (txt or "").replace("\xa0", " ").strip().replace(".", "").replace(",", ".")
+    try:
+        return float(t)
+    except ValueError:
+        return 0.0
+
+
+def float_para_br(v: float) -> str:
+    return f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def br_para_data(txt: str | None) -> date | None:
+    try:
+        return datetime.strptime((txt or "").strip(), "%d/%m/%Y").date()
+    except ValueError:
+        return None
+
+
+# ------------------------------------------------------------------ empresas
+def carregar_empresas() -> list[dict]:
+    dados = _ler_json(ARQ_INSCRICOES, [])
+    if isinstance(dados, dict):  # aceita {"empresas": [...]}
+        dados = dados.get("empresas", [])
+    empresas = []
+    for e in dados:
+        empresas.append({c: str(e.get(c, "")).strip() for c in CAMPOS_EMPRESA})
+    return empresas
+
+
+def salvar_empresas(empresas: list[dict]) -> None:
+    _gravar_json(ARQ_INSCRICOES, [{c: e.get(c, "") for c in CAMPOS_EMPRESA} for e in empresas])
+
+
+def chave_empresa(empresa: dict) -> str:
+    return so_digitos(empresa.get("Inscricao Suframa")) or re.sub(r"\W+", "_", empresa.get("Empresa", "sem_nome"))
+
+
+def arquivo_dados_empresa(empresa: dict) -> Path:
+    return EMPRESAS_DIR / f"{chave_empresa(empresa)}.json"
+
+
+def carregar_dados_empresa(empresa: dict) -> dict:
+    return _ler_json(arquivo_dados_empresa(empresa), {})
+
+
+def id_nota(nota: dict) -> str:
+    """Identificador estável da nota: chave de acesso; se faltar, PIN; se faltar, CNPJ+NF."""
+    det = nota.get("detalhe", {})
+    grid = nota.get("grid", {})
+    chave = so_digitos(det.get("Nº Chave de Acesso"))
+    if chave:
+        return chave
+    pin = so_digitos(grid.get("PIN"))
+    if pin:
+        return f"PIN{pin}"
+    return f"{so_digitos(grid.get('CNPJ do remetente'))}-{grid.get('Nº Nota Fiscal', '')}"
+
+
+def salvar_extracao(empresa: dict, info_portal: dict, notas_novas: list[dict]) -> dict:
+    """
+    Junta a extração nova com o histórico já salvo.
+    Notas que sumiram do portal (ex.: recebimento confirmado/recusa) ficam guardadas
+    com 'presente_no_portal' = False e a data em que saíram.
+    """
+    anterior = carregar_dados_empresa(empresa)
+    historico = {id_nota(n): n for n in anterior.get("notas", [])}
+    agora = agora_iso()
+
+    ids_novos = set()
+    resultado = []
+    for n in notas_novas:
+        nid = id_nota(n)
+        ids_novos.add(nid)
+        antiga = historico.get(nid, {})
+        n["id"] = nid
+        n["presente_no_portal"] = True
+        n["primeira_vez_vista"] = antiga.get("primeira_vez_vista", agora)
+        n["atualizado_em"] = agora
+        n.pop("saiu_do_portal_em", None)
+        resultado.append(n)
+
+    for nid, n in historico.items():
+        if nid in ids_novos:
+            continue
+        if n.get("presente_no_portal", True):
+            n["presente_no_portal"] = False
+            n["saiu_do_portal_em"] = agora
+        resultado.append(n)
+
+    dados = {
+        "Empresa": empresa.get("Empresa"),
+        "Inscricao Suframa": empresa.get("Inscricao Suframa"),
+        "razao_social_portal": info_portal.get("razao_social", ""),
+        "cnpj_portal": info_portal.get("cnpj", ""),
+        "ultima_atualizacao": agora,
+        "total_no_portal": len(notas_novas),
+        "notas": resultado,
+    }
+    _gravar_json(arquivo_dados_empresa(empresa), dados)
+    return dados
+
+
+def renomear_dados_empresa(antiga: dict, nova: dict) -> None:
+    """Se a inscrição mudar na edição, leva o arquivo de dados junto."""
+    a, b = arquivo_dados_empresa(antiga), arquivo_dados_empresa(nova)
+    if a != b and a.exists() and not b.exists():
+        a.replace(b)
+
+
+# ------------------------------------------------------------- acompanhamento
+def carregar_acompanhamento() -> dict:
+    return _ler_json(ARQ_ACOMPANHAMENTO, {})
+
+
+def salvar_acompanhamento_nota(nid: str, status: str, responsavel: str, observacao: str) -> dict:
+    todos = carregar_acompanhamento()
+    reg = todos.get(nid, {"historico": []})
+    mudou = (reg.get("status"), reg.get("responsavel"), reg.get("observacao")) != (status, responsavel, observacao)
+    reg.update({"status": status, "responsavel": responsavel, "observacao": observacao})
+    if mudou:
+        reg["atualizado_em"] = agora_iso()
+        reg.setdefault("historico", []).append(
+            {"em": reg["atualizado_em"], "status": status, "responsavel": responsavel, "observacao": observacao}
+        )
+    todos[nid] = reg
+    _gravar_json(ARQ_ACOMPANHAMENTO, todos)
+    return reg
+
+
+# ------------------------------------------------------------------ regras
+def dias_restantes(nota: dict, hoje: date | None = None) -> int | None:
+    """Recalcula a partir da Data Limite (o número do portal envelhece entre atualizações)."""
+    hoje = hoje or date.today()
+    limite = br_para_data(nota.get("grid", {}).get("Data Limite da Vistoria")) or br_para_data(
+        nota.get("detalhe", {}).get("Data Limite de Vistoria")
+    )
+    if limite:
+        return (limite - hoje).days
+    try:
+        return int(str(nota.get("grid", {}).get("Qtd de dias Restantes", "")).strip())
+    except ValueError:
+        return None
+
+
+def prioridade(nota: dict) -> str:
+    """Mesma legenda do SIMNAC: < 30 dias = crítica (vermelho), < 60 dias = atenção (amarelo)."""
+    if not nota.get("presente_no_portal", True):
+        return "fora"
+    d = dias_restantes(nota)
+    if d is None:
+        return "normal"
+    if d < 0:
+        return "vencida"
+    if d < 30:
+        return "critica"
+    if d < 60:
+        return "atencao"
+    return "normal"
+
+
+def transporte_pendente(nota: dict) -> bool:
+    return "informe" in (nota.get("grid", {}).get("Dados de Transporte", "") or "").lower()
