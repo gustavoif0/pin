@@ -34,6 +34,7 @@ _T = "translate(normalize-space(.),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmno
 XPATH = {
     "btn_envio_lote": [
         f"//button[contains({_T},'envio em lote')]",
+        "/html/body/div[1]/div/main/section[1]/div[2]/div/div[1]/div[2]/button",
         "/html/body/div/div/main/section[1]/div[2]/div/div[1]/div[2]/button",
     ],
     "aba_chaves": [
@@ -48,6 +49,8 @@ XPATH = {
     "btn_processar": [
         f"//button[starts-with({_T},'processar')]",
         f"//button[contains({_T},'processar')]",
+        "/html/body/div[3]/div[2]/div/div[3]/div[2]/button[2]",
+        "/html/body/div[2]/div[2]/div/div[3]/div[2]/button[2]",
         "/html/body/div[2]/div[2]/div/div[3]/button[2]",
     ],
     # Botão que aparece após o processamento: "XMLs (3)"
