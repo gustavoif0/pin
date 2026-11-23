@@ -18,7 +18,7 @@ import sys
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPen, QPixmap,
     QShortcut,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+import ajuda
 import nfe_xml
 import storage as st
 import tema
@@ -523,18 +524,26 @@ class Janela(QMainWindow):
         self.abas.addTab(self._aba_log(), "Log")
         raiz.addWidget(self.abas, 1)
 
-        # troca de tema: canto direito da linha das abas (sempre visível)
+        # ajuda e troca de tema: canto direito da linha das abas (sempre visíveis)
+        canto = QWidget(); hc = QHBoxLayout(canto); hc.setContentsMargins(0, 0, 0, 0); hc.setSpacing(6)
+        self.bt_ajuda = QPushButton("❓ Ajuda"); self.bt_ajuda.setObjectName("tema")
+        self.bt_ajuda.setCursor(Qt.PointingHandCursor)
+        self.bt_ajuda.setToolTip("Manual rápido: como usar cada parte do app (F1)")
+        self.bt_ajuda.clicked.connect(lambda: self._abrir_ajuda())
         self.bt_tema = QPushButton(); self.bt_tema.setObjectName("tema"); self.bt_tema.setCursor(Qt.PointingHandCursor)
         self.bt_tema.setToolTip("Alternar entre tema claro e escuro (Ctrl+Shift+T)")
         self.bt_tema.clicked.connect(self._alternar_tema)
         self._texto_bt_tema()
-        self.abas.setCornerWidget(self.bt_tema, Qt.TopRightCorner)
+        hc.addWidget(self.bt_ajuda); hc.addWidget(self.bt_tema)
+        self.abas.setCornerWidget(canto, Qt.TopRightCorner)
 
         self.barra_prog = QProgressBar(); self.barra_prog.setVisible(False); self.barra_prog.setMaximumHeight(16)
         self.statusBar().addPermanentWidget(self.barra_prog, 1)
 
         atalho = QShortcut(QKeySequence("Ctrl+Shift+T"), self)
         atalho.activated.connect(self._alternar_tema)
+        atalho_ajuda = QShortcut(QKeySequence("F1"), self)
+        atalho_ajuda.activated.connect(lambda: self._abrir_ajuda())
 
         self._recarregar_combo()
         if not self.empresas:
@@ -572,6 +581,15 @@ class Janela(QMainWindow):
         for b in (self.bt_atualizar, self.bt_todas, self.bt_cancelar, self.bt_abrir, self.bt_excel):
             lay.addWidget(b)
         return w
+
+    # ----------------------------------------------------------- ajuda
+    def _abrir_ajuda(self, topico: int = 0):
+        ajuda.DialogoAjuda(self, topico).exec()
+
+    def boas_vindas(self):
+        """Na primeira abertura (ou enquanto o usuário não desmarcar), recebe com a ajuda."""
+        if ajuda.deve_mostrar_ao_abrir():
+            QTimer.singleShot(300, self._abrir_ajuda)
 
     # ----------------------------------------------------------- tema
     def _texto_bt_tema(self):
@@ -1407,6 +1425,7 @@ def main():
     app.setStyle("Fusion")
     tema.aplicar(app, tema.preferencia_salva())   # claro por padrão; não depende do modo do Windows
     j = Janela(); j.show()
+    j.boas_vindas()
     sys.exit(app.exec())
 
 
