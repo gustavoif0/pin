@@ -9,7 +9,9 @@ Adaptado do script de download das NF-e vinculadas aos MDF-e:
      o robô intercepta esse download e lê o conteúdo direto da página, então o arquivo
      não passa pela pasta Downloads (funciona também com o navegador oculto)
   4. Confere a chave dentro do XML, grava em XML/<chave>.xml e registra a data/hora
-Só são consultadas as chaves cujo XML ainda não está na pasta.
+  5. Importa todos os campos do XML (nfe_xml.py) em XML/<chave>.json
+Consulta em lote: até 20 chaves por envio. Consulta por nota: o mesmo envio com 1 chave.
+Na atualização da empresa só são consultadas as chaves cujo XML ainda não está na pasta.
 """
 from __future__ import annotations
 
@@ -294,6 +296,10 @@ class BaixadorXML:
             final.write_text(conteudo, encoding="utf-8")
             st.registrar_xml(empresa, chave, final)
             salvas.add(chave)
+            try:
+                st.importar_xml(empresa, chave, final)
+            except Exception as e:
+                self.log(f"   ⚠ XML {chave} salvo, mas os campos não puderam ser lidos: {e}")
         return salvas
 
     # ------------------------------------------------------------------ fluxo

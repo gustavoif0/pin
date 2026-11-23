@@ -9,6 +9,7 @@ Estrutura de pastas (ao lado do app):
             notas.json                   -> notas extraídas do SIMNAC + data/hora da última atualização
             XML/<chave>.xml              -> XML das NF-e baixados
             xml_downloads.json           -> data/hora do download de cada XML
+            XML/<chave>.json             -> todos os campos importados do XML (nfe_xml.py)
 """
 from __future__ import annotations
 
@@ -277,6 +278,63 @@ def chaves_sem_xml(empresa: dict, dados: dict | None = None) -> list[str]:
         if len(ch) == 44 and ch not in faltando and xml_da_nota(empresa, ch, registro)[0] is None:
             faltando.append(ch)
     return faltando
+
+
+# ------------------------------------------------------- campos do XML
+def _arq_dados_xml(empresa: dict, chave: str) -> Path:
+    return pasta_xml(empresa) / f"{chave}.json"
+
+
+def importar_xml(empresa: dict, chave: str, caminho: Path | None = None) -> dict | None:
+    """Lê o XML da nota e grava todos os campos em XML/<chave>.json (ao lado do XML)."""
+    import nfe_xml
+    chave = so_digitos(chave)
+    if caminho is None:
+        caminho, _ = xml_da_nota(empresa, chave)
+    if not caminho:
+        return None
+    dados = nfe_xml.ler(Path(caminho))
+    dados["arquivo_xml"] = Path(caminho).name
+    dados["importado_em"] = agora_iso()
+    _gravar_json(_arq_dados_xml(empresa, chave), dados)
+    return dados
+
+
+def dados_xml(empresa: dict, chave: str) -> dict | None:
+    """Campos importados do XML da nota. Importa na hora se ainda não importou, se o XML
+    foi baixado de novo ou se o leitor mudou. None = XML ainda não baixado."""
+    import nfe_xml
+    chave = so_digitos(chave)
+    caminho, _ = xml_da_nota(empresa, chave)
+    if not caminho:
+        return None
+    arq = _arq_dados_xml(empresa, chave)
+    if arq.is_file() and arq.stat().st_mtime >= caminho.stat().st_mtime:
+        d = _ler_json(arq, {})
+        if d.get("versao_leitor") == nfe_xml.VERSAO_LEITOR:
+            return d
+    try:
+        return importar_xml(empresa, chave, caminho)
+    except Exception as e:                      # XML corrompido/incompleto: mostra o motivo no painel
+        return {"erro": f"XML não pôde ser lido: {e}"}
+
+
+def importar_xmls_da_empresa(empresa: dict, dados: dict | None = None) -> tuple[int, list[str]]:
+    """Importa (ou confere) os campos de todos os XML já baixados. Retorna (importados, erros)."""
+    dados = carregar_dados_empresa(empresa) if dados is None else dados
+    ok, erros = 0, []
+    for n in dados.get("notas", []):
+        ch = so_digitos(n.get("detalhe", {}).get("Nº Chave de Acesso"))
+        if len(ch) != 44:
+            continue
+        d = dados_xml(empresa, ch)
+        if d is None:
+            continue
+        if d.get("erro"):
+            erros.append(f"{ch}: {d['erro']}")
+        else:
+            ok += 1
+    return ok, erros
 
 
 # ------------------------------------------------------------- acompanhamento
