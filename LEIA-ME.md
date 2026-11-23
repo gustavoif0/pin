@@ -18,7 +18,7 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 | `dados/empresas/<inscrição>/XML/<chave>.json` | Todos os campos importados do XML (`nfe_xml.py`): árvore completa, resumo e itens com impostos |
 | `dados/empresas/<inscrição>/xml_downloads.json` | Data/hora do download de cada XML |
 | `dados/acompanhamento.json` | Ações da equipe por nota (status, responsável, observação, histórico) |
-| `config.json` | `navegador` (`edge`/`chrome`), `driver_path` (vazio = baixa automático), `headless`, `timeout_login_seg`, `baixar_xml` (`true`/`false`) |
+| `config.json` | `navegador` (`edge`/`chrome`), `driver_path` (vazio = baixa automático), `headless`, `timeout_login_seg`, `baixar_xml` (`true`/`false`), `limite_xml_consulta` (padrão 200), `timeout_xml_lote_seg` (padrão 300) |
 
 > A pasta `dados/` tem login, senha e notas das empresas: está no `.gitignore` e **nunca** deve ir para o repositório.
 > Num clone novo ela não existe: ao abrir, o app cria `dados/`, `dados/empresas/`, `Inscricoes_Suframa.json` (`[]`)
@@ -39,8 +39,13 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 
 ## XML das NF-e
 ### Consulta (consultadanfe.com → Envio em Lote)
-- **Em lote:** botão **⬇ XML pendentes (N)**, ao lado dos filtros, consulta todas as notas da empresa que ainda
-  não têm XML, **20 chaves por envio**. A atualização da empresa também baixa os pendentes ao final.
+- **Em lote:** botão **⬇ XML pendentes (N)**, ao lado dos filtros, consulta as notas da empresa que ainda
+  não têm XML, **20 chaves por envio**, das mais urgentes (menos dias para a vistoria) para as menos urgentes.
+  A atualização da empresa também baixa os pendentes ao final.
+- **Limite de 200 chaves por consulta** (10 lotes; `config.json` → `limite_xml_consulta`). Se houver mais, as demais
+  ficam pendentes para a próxima consulta. A barra mostra “Lote x de y” e o Log, o tempo de cada lote
+  (≈ 15–20 s por lote → ≈ 3 min para 200 chaves).
+- Lote com erro (site travado, popup que não abriu, navegador fechado) é tentado de novo com um navegador novo.
 - **Por nota:** no detalhe da nota, **Consultar XML** (ou **Consultar de novo**, para substituir o XML salvo)
   envia só a chave daquela nota.
 - O XML é gravado em `dados/empresas/<inscrição>/XML/<chave>.xml` (não passa pela pasta Downloads).
