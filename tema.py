@@ -114,6 +114,7 @@ QPushButton {{ padding: 6px 12px; border: 1px solid {t['borda_campo']}; border-r
 QPushButton:hover {{ background: {t['botao_hover']}; }}
 QPushButton#primario {{ background: {VERDE}; color: white; border-color: {VERDE}; font-weight: 600; }}
 QPushButton#primario:hover {{ background: {t['destaque_hover']}; }}
+QPushButton#primario:disabled {{ background: {t['botao_desab']}; color: {t['desabilitado']}; border-color: {t['borda']}; }}
 QPushButton#perigo {{ color: {t['erro']}; }}
 QPushButton:disabled {{ color: {t['desabilitado']}; background: {t['botao_desab']}; }}
 QPushButton#tema {{ background: transparent; color: {t['destaque']}; border: 1px solid {t['destaque']};
