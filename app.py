@@ -1341,7 +1341,29 @@ class Janela(QMainWindow):
                     cab_i = ["Nº Nota Fiscal", "PIN", "Nº Chave de Acesso"] + list(it.keys())
                     ws_i.append(cab_i)
                 ws_i.append([g.get("Nº Nota Fiscal"), g.get("PIN"), d.get("Nº Chave de Acesso")] + list(it.values()))
-        for sh in (ws, ws_i):
+        ws_x = wb.create_sheet("Itens XML")
+        cols_x = [c for c, _ in nfe_xml.COLUNAS_ITENS]
+        ws_x.append(["Nº Nota Fiscal", "PIN", "Chave de acesso", "Emitente", "CNPJ emitente", "UF emitente",
+                     "Emissão", "Natureza da operação", "Valor da NF-e"] + cols_x)
+        for n in self._notas():
+            g, d = n.get("grid", {}), n.get("detalhe", {})
+            dx = st.dados_xml(emp, d.get("Nº Chave de Acesso"))
+            if not dx or dx.get("erro"):
+                continue
+            a = dx.get("arvore", {}); ide, emit = a.get("ide", {}), a.get("emit", {})
+            vnf = _float(a.get("total", {}).get("ICMSTot", {}).get("vNF")) if isinstance(a.get("total"), dict) else None
+            for it in dx.get("itens", []):
+                br = it.get("_bruto", {})
+                ws_x.append([g.get("Nº Nota Fiscal"), g.get("PIN"), dx.get("chave"), emit.get("xNome"),
+                             nfe_xml.formatar("CNPJ", emit.get("CNPJ") or emit.get("CPF", "")), _uf_emit(emit),
+                             nfe_xml.formatar("dhEmi", ide.get("dhEmi", "")), ide.get("natOp"), vnf]
+                            + [(_float(br.get(c)) if c in COLS_NUMERICAS_XML and _float(br.get(c)) is not None
+                                else it.get(c, "")) for c in cols_x])
+        for i, c in enumerate(["Valor da NF-e"] + cols_x, 9):
+            if c in COLS_NUMERICAS_XML or c == "Valor da NF-e":
+                for cel in ws_x[get_column_letter(i)][1:]:
+                    cel.number_format = "#,##0.00##"
+        for sh in (ws, ws_i, ws_x):
             for cel in sh[1]:
                 cel.font = Font(bold=True, color="FFFFFF"); cel.fill = PatternFill("solid", fgColor=VERDE.lstrip("#"))
             for i, col in enumerate(sh.columns, 1):
