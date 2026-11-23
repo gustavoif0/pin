@@ -30,6 +30,12 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 - O app **não** confirma recebimento nem recusa NF-e no portal: use **Abrir no SIMNAC** (abre o navegador já logado
   na tela certa) e registre o que foi feito em **Ação da equipe**.
 
+## Tema claro / escuro
+- Botão **🌙 Escuro / ☀ Claro** no canto direito da linha das abas (ou **Ctrl+Shift+T**).
+- A troca é gradual (a tela antiga some aos poucos), e a escolha fica salva no perfil do usuário do Windows.
+- O padrão é o tema claro; o visual não depende do modo claro/escuro do Windows. Cores e estilos ficam em `tema.py`.
+- O Excel exportado sempre usa as cores claras.
+
 ## XML das NF-e
 - Ao atualizar uma empresa, depois de ler o SIMNAC o robô baixa no **consultadanfe.com** (Envio em Lote, 20 chaves
   por vez → botão **XMLs**) o XML das notas que ainda não estão na pasta da empresa e já grava em
