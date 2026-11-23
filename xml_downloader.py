@@ -27,7 +27,8 @@ import storage as st
 from simnac_scraper import Cancelado, carregar_config, criar_driver
 
 URL = "https://consultadanfe.com/"
-TAMANHO_LOTE = 20
+TAMANHO_LOTE = 20          # chaves por envio no "Envio em Lote"
+LIMITE_PADRAO = 200        # chaves por consulta (config.json → limite_xml_consulta); o resto fica para a próxima
 RE_CHAVE44 = re.compile(r"(?<!\d)(\d{44})(?!\d)")
 
 # Cada elemento tem uma lista de localizadores, testados em ordem (os de texto primeiro,
@@ -148,6 +149,8 @@ class BaixadorXML:
         cfg = carregar_config()
         self.timeout_processamento = int(cfg.get("timeout_xml_lote_seg", 300))
         self.timeout_download = int(cfg.get("timeout_xml_download_seg", 60))
+        self.limite = int(cfg.get("limite_xml_consulta", LIMITE_PADRAO))
+        self.adiadas: list[str] = []          # chaves além do limite, não enviadas nesta consulta
         self.driver = None
 
     # ------------------------------------------------------------ utilidades
@@ -312,26 +315,40 @@ class BaixadorXML:
             raise ErroDownloadXML(f"o site não encontrou nenhuma das {len(lote)} NF-e do lote")
         return self._salvar(empresa, self._capturar_xmls(stt["xmls"]), set(lote))
 
-    def baixar(self, empresa: dict, chaves: list[str]) -> tuple[set[str], list[str]]:
-        """Baixa os XML das chaves informadas. Retorna (chaves salvas, chaves que faltaram)."""
+    def baixar(self, empresa: dict, chaves: list[str],
+               progresso: Callable[[int, int], None] | None = None) -> tuple[set[str], list[str]]:
+        """Baixa os XML das chaves informadas (na ordem recebida, até o limite por consulta).
+        Retorna (chaves salvas, chaves enviadas que faltaram). As que passaram do limite ficam em self.adiadas."""
         chaves = [c for c in dict.fromkeys(st.so_digitos(c) for c in chaves) if len(c) == 44]
+        chaves, self.adiadas = chaves[:self.limite], chaves[self.limite:]
         if not chaves:
             return set(), []
         lotes = [chaves[i:i + TAMANHO_LOTE] for i in range(0, len(chaves), TAMANHO_LOTE)]
-        self.log(f"Baixando XML de {len(chaves)} NF-e no consultadanfe.com ({len(lotes)} lote(s))…")
+        self.log(f"Baixando XML de {len(chaves)} NF-e no consultadanfe.com ({len(lotes)} lote(s) de até "
+                 f"{TAMANHO_LOTE})…")
+        if self.adiadas:
+            self.log(f"   Limite de {self.limite} por consulta: {len(self.adiadas)} chave(s) ficam para a próxima.")
         salvas: set[str] = set()
+        inicio_total = time.time()
         try:
             self._iniciar()
             for n, lote in enumerate(lotes, 1):
+                if progresso:
+                    progresso(n, len(lotes))
+                inicio = time.time()
                 for tentativa in (1, 2):          # um lote com erro é tentado mais uma vez
                     self._checar_cancelamento()
                     try:
-                        if n > 1 or tentativa > 1:
+                        if tentativa > 1:         # navegador novo: recupera também de sessão perdida
+                            self.fechar()
+                            self._iniciar()
+                        elif n > 1:
                             self.driver.get(URL)  # página limpa para cada lote
                             time.sleep(3)
                         ok = self._processar_lote(empresa, lote)
                         salvas |= ok
-                        self.log(f"   Lote {n}/{len(lotes)}: {len(ok)}/{len(lote)} XML salvos")
+                        self.log(f"   Lote {n}/{len(lotes)}: {len(ok)}/{len(lote)} XML salvos "
+                                 f"({time.time() - inicio:.0f}s)")
                         break
                     except Cancelado:
                         raise
@@ -340,6 +357,7 @@ class BaixadorXML:
                         self.log(f"   ⚠ Lote {n}/{len(lotes)} (tentativa {tentativa}) com erro: {msg}")
         finally:
             self.fechar()
+        self.log(f"   Tempo total: {time.time() - inicio_total:.0f}s para {len(lotes)} lote(s).")
         faltando = [c for c in chaves if c not in salvas]
         return salvas, faltando
 

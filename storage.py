@@ -267,17 +267,19 @@ def xml_da_nota(empresa: dict, chave: str, registro: dict | None = None) -> tupl
 
 
 def chaves_sem_xml(empresa: dict, dados: dict | None = None) -> list[str]:
-    """Chaves (44 dígitos) das notas ainda no portal cujo XML não está na pasta da empresa."""
+    """Chaves (44 dígitos) das notas ainda no portal cujo XML não está na pasta da empresa,
+    das mais urgentes (menos dias para a vistoria) para as menos urgentes."""
     dados = carregar_dados_empresa(empresa) if dados is None else dados
     registro = carregar_registro_xml(empresa)
-    faltando = []
+    faltando = {}
     for n in dados.get("notas", []):
         if not n.get("presente_no_portal", True):
             continue
         ch = so_digitos(n.get("detalhe", {}).get("Nº Chave de Acesso"))
         if len(ch) == 44 and ch not in faltando and xml_da_nota(empresa, ch, registro)[0] is None:
-            faltando.append(ch)
-    return faltando
+            dias = dias_restantes(n)
+            faltando[ch] = 10 ** 6 if dias is None else dias
+    return sorted(faltando, key=faltando.get)
 
 
 # ------------------------------------------------------- campos do XML

@@ -206,8 +206,8 @@ class Worker(QObject):
             return
         from xml_downloader import BaixadorXML
         try:
-            salvas, faltando = BaixadorXML(log=self.log.emit, cancelado=lambda: self._cancelar,
-                                           headless=self.headless).baixar(emp, chaves)
+            robo = BaixadorXML(log=self.log.emit, cancelado=lambda: self._cancelar, headless=self.headless)
+            salvas, faltando = robo.baixar(emp, chaves)
         except Cancelado:
             raise
         except Exception as e:
@@ -220,6 +220,9 @@ class Worker(QObject):
             self.log.emit(f"⚠ XML não encontrado para {len(faltando)} nota(s) (tenta de novo na próxima atualização):\n   "
                           + "\n   ".join(faltando))
             self.empresa_erro.emit(emp, f"{len(faltando)} XML não baixado(s) — veja a aba Log")
+        if robo.adiadas:
+            self.log.emit(f"ℹ XML: {len(robo.adiadas)} nota(s) além do limite de {robo.limite} ficam para a próxima "
+                          f"atualização (ou use “XML pendentes”).")
         self.empresa_concluida.emit(emp, st.carregar_dados_empresa(emp))
 
 
@@ -265,12 +268,15 @@ class WorkerXML(QObject):
         self.empresa_iniciada.emit(emp["Empresa"])
         self.log.emit(f"\n===== XML — {self.descricao} — {emp['Empresa']} — {datetime.now():%d/%m/%Y %H:%M:%S} =====")
         try:
-            salvas, faltando = BaixadorXML(log=self.log.emit, cancelado=lambda: self._cancelar,
-                                           headless=self.headless).baixar(emp, self.chaves)
-            self.log.emit(f"✔ XML: {len(salvas)} de {len(self.chaves)} baixado(s) e importado(s) em {st.pasta_xml(emp)}")
+            robo = BaixadorXML(log=self.log.emit, cancelado=lambda: self._cancelar, headless=self.headless)
+            salvas, faltando = robo.baixar(emp, self.chaves, progresso=self.progresso.emit)
+            enviadas = len(self.chaves) - len(robo.adiadas)
+            self.log.emit(f"✔ XML: {len(salvas)} de {enviadas} baixado(s) e importado(s) em {st.pasta_xml(emp)}")
             if faltando:
                 self.log.emit("⚠ XML não encontrado no consultadanfe.com:\n   " + "\n   ".join(faltando))
                 self.empresa_erro.emit(emp, f"{len(faltando)} XML não encontrado(s) — veja a aba Log")
+            if robo.adiadas:
+                self.log.emit(f"ℹ {len(robo.adiadas)} nota(s) além do limite de {robo.limite} ficam para a próxima consulta.")
         except Cancelado as e:
             self.log.emit(f"✖ {e}")
             self.empresa_erro.emit(emp, str(e))
@@ -1090,17 +1096,25 @@ class Janela(QMainWindow):
         if not chaves:
             QMessageBox.information(self, "XML", "Todas as notas desta empresa já têm o XML na pasta.")
             return
-        lotes = (len(chaves) + 19) // 20
-        if QMessageBox.question(self, "Consultar XML em lote",
-                                f"Consultar o XML de {len(chaves)} nota(s) no consultadanfe.com "
-                                f"({lotes} lote(s) de até 20 chaves)?") != QMessageBox.Yes:
+        from simnac_scraper import carregar_config
+        from xml_downloader import LIMITE_PADRAO, TAMANHO_LOTE
+        limite = int(carregar_config().get("limite_xml_consulta", LIMITE_PADRAO))
+        agora = min(len(chaves), limite)
+        lotes = (agora + TAMANHO_LOTE - 1) // TAMANHO_LOTE
+        texto = (f"Consultar o XML de {agora} nota(s) no consultadanfe.com "
+                 f"({lotes} lote(s) de até {TAMANHO_LOTE} chaves)?")
+        if len(chaves) > limite:
+            texto += (f"\n\nHá {len(chaves)} pendentes; o limite é {limite} por consulta. Vão as {limite} mais "
+                      f"urgentes (menos dias para a vistoria) e as outras {len(chaves) - limite} ficam para a próxima.")
+        if QMessageBox.question(self, "Consultar XML em lote", texto) != QMessageBox.Yes:
             return
-        self._rodar_xml(emp, chaves, f"lote de {len(chaves)} nota(s)")
+        self._rodar_xml(emp, chaves[:limite], f"lote de {agora} nota(s)")
 
     def _rodar_xml(self, emp, chaves, descricao):
         if self.thread:
             return
         self._msg_fim = f"XML: consulta concluída ({descricao})."
+        self._fmt_prog = "Lote {a} de {t}"
         self._iniciar_worker(WorkerXML(emp, chaves, self.chk_oculto.isChecked(), descricao))
         self.statusBar().showMessage(f"Consultando XML — {descricao}…")
 
@@ -1236,6 +1250,7 @@ class Janela(QMainWindow):
             return
         self.t_log.clear()
         self._msg_fim = "Atualização concluída."
+        self._fmt_prog = "Nota {a} de {t}"
         self._iniciar_worker(Worker(empresas, self.chk_oculto.isChecked()))
 
     def _iniciar_worker(self, worker):
@@ -1263,8 +1278,8 @@ class Janela(QMainWindow):
         self.t_log.appendPlainText(msg)
 
     def _progresso(self, atual, total):
+        self.barra_prog.setFormat(getattr(self, "_fmt_prog", "Nota {a} de {t}").format(a=atual, t=total))
         self.barra_prog.setRange(0, max(total, 1)); self.barra_prog.setValue(atual)
-        self.barra_prog.setFormat(f"Nota {atual} de {total}")
 
     def _empresa_ok(self, emp, dados):
         if (self._empresa_sel() or {}).get("Inscricao Suframa") == emp["Inscricao Suframa"]:
