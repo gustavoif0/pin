@@ -15,3 +15,17 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Scripts e logs temporários de teste/instalação do ambiente
+testar_instalacao.bat
+procurar_python.bat
+rodar_teste.bat
+preparar_ambiente.bat
+preparar_ambiente2.bat
+checar_path.bat
+verificar_ambiente.py
+checar_ambiente.py
+*_log.txt
+git_diagnostico*.bat
+fazer_commits.bat
+_commit_tmp/
