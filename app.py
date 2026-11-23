@@ -303,6 +303,9 @@ class Janela(QMainWindow):
         super().__init__()
         self.setWindowTitle("Liberação de PIN — SIMNAC/SUFRAMA")
         self.resize(1500, 900)
+        tela = QGuiApplication.primaryScreen().availableGeometry()
+        if tela.width() < 1500 or tela.height() < 900:      # tela menor: abre maximizada, sem cortar o topo
+            self.setWindowState(Qt.WindowMaximized)
         st.garantir_estrutura()
         self.empresas = st.carregar_empresas()
         self.dados_emp = {}
@@ -353,10 +356,11 @@ class Janela(QMainWindow):
         tit = QLabel("Liberação de PIN"); tit.setStyleSheet("color:white; font-size:14pt; font-weight:700;")
         lay.addWidget(tit); lay.addSpacing(20)
         lb = QLabel("Empresa:"); lb.setStyleSheet("color:white;"); lay.addWidget(lb)
-        self.combo = lista_suspensa(); self.combo.setMinimumWidth(320)
+        self.combo = lista_suspensa(); self.combo.setMinimumWidth(260)
         self.combo.currentIndexChanged.connect(self._trocar_empresa)
         lay.addWidget(self.combo)
         self.lb_atualizacao = QLabel(""); self.lb_atualizacao.setStyleSheet("color:#fdc302; font-weight:600;")
+        self.lb_atualizacao.setWordWrap(True)          # quebra em 2 linhas em telas menores
         lay.addWidget(self.lb_atualizacao); lay.addStretch()
 
         self.chk_oculto = QCheckBox("Navegador oculto"); self.chk_oculto.setStyleSheet("color:white;")
