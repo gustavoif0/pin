@@ -18,7 +18,7 @@ import sys
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, QSettings, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPen, QPixmap,
     QShortcut,
@@ -35,6 +35,7 @@ import ajuda
 import nfe_xml
 import storage as st
 import tema
+import tutorial
 
 VERDE = tema.VERDE
 # Rótulos e cores das prioridades no Excel exportado (sempre claras). Na tela, as cores vêm de tema.prioridade().
@@ -584,12 +585,50 @@ class Janela(QMainWindow):
 
     # ----------------------------------------------------------- ajuda
     def _abrir_ajuda(self, topico: int = 0):
-        ajuda.DialogoAjuda(self, topico).exec()
+        dlg = ajuda.DialogoAjuda(self, topico)
+        dlg.exec()
+        if dlg.pediu_tutorial:
+            QTimer.singleShot(150, self.iniciar_tutorial)
+
+    def iniciar_tutorial(self):
+        """Tutorial guiado com holofote (tutorial.py)."""
+        if self.thread:
+            QMessageBox.information(self, "Tutorial", "Aguarde a atualização em andamento terminar.")
+            return
+        if getattr(self, "_tutorial", None):
+            return
+        aba_antes = self.abas.currentIndex()
+
+        def fim():
+            self._tutorial = None
+            self.abas.setCurrentIndex(aba_antes if aba_antes != 3 else 0)
+        self._tutorial = tutorial.Tutorial(self, tutorial.passos_padrao(self), ao_terminar=fim)
+        self._tutorial.iniciar()
 
     def boas_vindas(self):
-        """Na primeira abertura (ou enquanto o usuário não desmarcar), recebe com a ajuda."""
-        if ajuda.deve_mostrar_ao_abrir():
+        """Primeira abertura: sugere o tutorial guiado. Depois, abre a ajuda só se o usuário pediu."""
+        cfg = QSettings("Bemol", "LiberacaoPIN")
+        if not cfg.value("tutorial_sugerido", False, type=bool):
+            cfg.setValue("tutorial_sugerido", True)
+            QTimer.singleShot(400, self._sugerir_tutorial)
+        elif ajuda.deve_mostrar_ao_abrir():
             QTimer.singleShot(300, self._abrir_ajuda)
+
+    def _sugerir_tutorial(self):
+        caixa = QMessageBox(self)
+        caixa.setWindowTitle("Bem-vindo ao Liberação de PIN")
+        caixa.setIcon(QMessageBox.Information)
+        caixa.setText("<b>Bem-vindo!</b><br><br>Quer fazer um <b>tutorial guiado</b>? O app destaca, passo a passo, "
+                      "onde clicar e explica cada parte. Leva cerca de 2 minutos e nada é executado de verdade.")
+        b_tut = caixa.addButton("▶ Fazer o tutorial", QMessageBox.AcceptRole)
+        b_ajuda = caixa.addButton("Ver a ajuda", QMessageBox.ActionRole)
+        caixa.addButton("Agora não", QMessageBox.RejectRole)
+        caixa.setDefaultButton(b_tut)
+        caixa.exec()
+        if caixa.clickedButton() is b_tut:
+            self.iniciar_tutorial()
+        elif caixa.clickedButton() is b_ajuda:
+            self._abrir_ajuda()
 
     # ----------------------------------------------------------- tema
     def _texto_bt_tema(self):
@@ -690,7 +729,7 @@ class Janela(QMainWindow):
         return w
 
     def _painel_detalhe(self):
-        sc = QScrollArea(); sc.setWidgetResizable(True)
+        sc = QScrollArea(); sc.setWidgetResizable(True); self.sc_detalhe = sc
         sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)   # chave de 44 dígitos não fica cortada
         w = QWidget(); sc.setWidget(w)
         lay = QVBoxLayout(w)
@@ -718,7 +757,7 @@ class Janela(QMainWindow):
         self.grupo_acao = g
 
         # ---- XML da NF-e
-        gx = QGroupBox("XML da NF-e"); vx = QVBoxLayout(gx)
+        gx = QGroupBox("XML da NF-e"); vx = QVBoxLayout(gx); self.grupo_xml = gx
         self.x_info = QLabel(""); self.x_info.setWordWrap(True)
         hx = QGridLayout(); hx.setHorizontalSpacing(6); hx.setVerticalSpacing(6)
         self.bt_ver_nfe = QPushButton("Ver NF-e completa"); self.bt_ver_nfe.setObjectName("primario")
@@ -789,6 +828,7 @@ class Janela(QMainWindow):
         lay.addWidget(self.t_emp)
         bts = QHBoxLayout()
         b1 = QPushButton("+ Nova empresa"); b1.setObjectName("primario"); b1.clicked.connect(self._nova_empresa)
+        self.bt_nova_emp = b1
         b2 = QPushButton("Editar"); b2.clicked.connect(self._editar_empresa)
         b3 = QPushButton("Excluir"); b3.setObjectName("perigo"); b3.clicked.connect(self._excluir_empresa)
         bts.addWidget(b1); bts.addWidget(b2); bts.addWidget(b3); bts.addStretch()

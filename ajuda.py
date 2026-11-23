@@ -28,6 +28,8 @@ e ajuda a equipe a acompanhar cada uma até a liberação.</p>
 <li>No <i>Painel da empresa</i>, veja as notas por <b>prioridade</b> e clique numa nota para ver os detalhes.</li>
 <li>Registre o que foi feito em <b>Ação da equipe</b>.</li>
 </ol>
+<p>Prefere ver na prática? Clique em <b>▶ Tutorial guiado</b>, aqui embaixo: o app mostra, passo a passo,
+onde clicar.</p>
 <p>Use os tópicos ao lado para conhecer cada parte. Esta ajuda abre a qualquer momento pelo botão
 <b>❓ Ajuda</b> ou pela tecla <b>F1</b>.</p>
 """),
@@ -133,7 +135,8 @@ quantas notas foram lidas, quantos XML vieram e o que deu errado, se algo der.</
 <h2>Tema e atalhos</h2>
 <ul>
 <li><b>🌙 Escuro / ☀ Claro</b> (canto direito, ao lado da ajuda): troca o visual. A escolha fica salva.</li>
-<li><b>F1</b>: abre esta ajuda.</li>
+<li><b>F1</b>: abre esta ajuda (e, por ela, o <b>▶ Tutorial guiado</b>).</li>
+<li><b>Esc</b>: sai do tutorial guiado a qualquer momento.</li>
 <li><b>Ctrl+Shift+T</b>: troca o tema.</li>
 <li><b>Duplo clique numa nota</b>: abre a NF-e completa.</li>
 <li><b>Duplo clique numa empresa</b> (Visão geral): abre o painel dela.</li>
@@ -153,7 +156,7 @@ tente mais tarde.</p>
 
 
 def deve_mostrar_ao_abrir() -> bool:
-    return QSettings(*_CONFIG).value("ajuda_ao_abrir", True, type=bool)
+    return QSettings(*_CONFIG).value("ajuda_ao_abrir", False, type=bool)
 
 
 def _salvar_mostrar_ao_abrir(valor: bool) -> None:
@@ -183,16 +186,24 @@ class DialogoAjuda(QDialog):
         self.chk = QCheckBox("Mostrar esta ajuda ao abrir o app")
         self.chk.setChecked(deve_mostrar_ao_abrir())
         self.chk.toggled.connect(_salvar_mostrar_ao_abrir)
+        self.pediu_tutorial = False
+        bt_tut = QPushButton("▶ Tutorial guiado")
+        bt_tut.setToolTip("Mostra, passo a passo e na própria tela, onde clicar")
+        bt_tut.clicked.connect(self._tutorial)
         bt_ant = QPushButton("◀ Anterior"); bt_ant.clicked.connect(lambda: self._ir(-1))
         bt_prox = QPushButton("Próximo ▶"); bt_prox.clicked.connect(lambda: self._ir(1))
         bt_ok = QPushButton("Fechar"); bt_ok.setObjectName("primario"); bt_ok.clicked.connect(self.accept)
-        rodape.addWidget(self.chk); rodape.addStretch()
+        rodape.addWidget(self.chk); rodape.addStretch(); rodape.addWidget(bt_tut); rodape.addSpacing(12)
         for b in (bt_ant, bt_prox, bt_ok):
             rodape.addWidget(b)
         lay.addLayout(rodape)
 
         self.menu.currentRowChanged.connect(self._mostrar)
         self.menu.setCurrentRow(topico)
+
+    def _tutorial(self):
+        self.pediu_tutorial = True
+        self.accept()
 
     def _ir(self, passo):
         self.menu.setCurrentRow(max(0, min(self.menu.count() - 1, self.menu.currentRow() + passo)))
