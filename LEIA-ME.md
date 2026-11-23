@@ -15,6 +15,7 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 | `dados/Inscricoes_Suframa.json` | Cadastro: `Empresa`, `Inscricao Suframa`, `Login`, `Senha` |
 | `dados/empresas/<inscrição>/notas.json` | Notas da empresa: `ultima_atualizacao`, e para cada nota `grid` (linha da tabela Registros), `detalhe` (Visualizar Itens), `itens` (tabela de itens) |
 | `dados/empresas/<inscrição>/XML/<chave>.xml` | XML das NF-e baixados do consultadanfe.com |
+| `dados/empresas/<inscrição>/XML/<chave>.json` | Todos os campos importados do XML (`nfe_xml.py`): árvore completa, resumo e itens com impostos |
 | `dados/empresas/<inscrição>/xml_downloads.json` | Data/hora do download de cada XML |
 | `dados/acompanhamento.json` | Ações da equipe por nota (status, responsável, observação, histórico) |
 | `config.json` | `navegador` (`edge`/`chrome`), `driver_path` (vazio = baixa automático), `headless`, `timeout_login_seg`, `baixar_xml` (`true`/`false`) |
@@ -37,11 +38,30 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 - O Excel exportado sempre usa as cores claras.
 
 ## XML das NF-e
-- Ao atualizar uma empresa, depois de ler o SIMNAC o robô baixa no **consultadanfe.com** (Envio em Lote, 20 chaves
-  por vez → botão **XMLs**) o XML das notas que ainda não estão na pasta da empresa e já grava em
-  `dados/empresas/<inscrição>/XML/<chave>.xml` (não passa pela pasta Downloads). Notas que já têm XML são puladas.
-- No detalhe da nota, o bloco **XML da NF-e** mostra a data/hora do download e os botões **Abrir XML** e **Abrir pasta**.
-- Se algum XML não vier, a aba **Log** lista as chaves; a próxima atualização tenta de novo só essas.
+### Consulta (consultadanfe.com → Envio em Lote)
+- **Em lote:** botão **⬇ XML pendentes (N)**, ao lado dos filtros, consulta todas as notas da empresa que ainda
+  não têm XML, **20 chaves por envio**. A atualização da empresa também baixa os pendentes ao final.
+- **Por nota:** no detalhe da nota, **Consultar XML** (ou **Consultar de novo**, para substituir o XML salvo)
+  envia só a chave daquela nota.
+- O XML é gravado em `dados/empresas/<inscrição>/XML/<chave>.xml` (não passa pela pasta Downloads).
+- Se algum XML não vier, a aba **Log** lista as chaves e o contador de pendentes continua mostrando quantas faltam.
+
+### Campos importados
+- Ao salvar, `nfe_xml.py` lê **todos os campos** do XML (sem depender da ordem das tags, que o site embaralha) e grava
+  em `XML/<chave>.json`. XMLs já existentes são importados na primeira vez que a nota é aberta, e reimportados
+  se o XML for baixado de novo.
+- Os rótulos estão em português e os códigos são traduzidos (ex.: `motDesICMS` 7 → “7 — SUFRAMA”, `modFrete`, `CRT`, `tPag`).
+
+### Onde aparecem
+- **Painel da nota → XML da NF-e:** emitente, destinatário, NF/série, natureza, CFOP/NCM, valor, ICMS/desonerado,
+  frete e protocolo.
+- **Ver NF-e completa** (ou duplo clique na nota):
+  - *Resumo*: identificação, protocolo, emitente, destinatário, totais, IBS/CBS, transporte, cobrança/pagamento e
+    informações adicionais.
+  - *Itens*: produto, NCM, CEST, CFOP, quantidades e valores, ICMS (CST, BC, alíquota, valor, desonerado e motivo), ICMS ST,
+    IPI, PIS, COFINS e IBS/CBS.
+  - *Todos os campos*: a árvore completa da NF-e e do protocolo, na ordem do leiaute, com busca por nome, tag ou valor.
+- **Exportar Excel:** aba **Itens XML**, com uma linha por item de cada nota que tem XML.
 
 ## Se der erro
 - *Driver/navegador*: na rede da empresa o download automático do driver pode ser bloqueado. Coloque o caminho do
