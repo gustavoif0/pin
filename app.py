@@ -16,18 +16,23 @@ import sys
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, Qt, QThread, QUrl, Signal
+from PySide6.QtGui import (
+    QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QIcon, QKeySequence, QPainter, QPen, QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-    QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListView, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter,
     QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 import storage as st
+import tema
 
-VERDE = "#00552b"
+VERDE = tema.VERDE
+# Rótulos e cores das prioridades no Excel exportado (sempre claras). Na tela, as cores vêm de tema.prioridade().
 CORES = {
     "vencida": ("#7f1d1d", "#fecaca", "Vencida"),
     "critica": ("#b91c1c", "#fde2e2", "Crítica (< 30 dias)"),
@@ -37,37 +42,14 @@ CORES = {
 }
 ORDEM_PRIOR = {"vencida": 0, "critica": 1, "atencao": 2, "normal": 3, "fora": 4}
 
-ESTILO = f"""
-QMainWindow, QWidget {{ font-family: 'Segoe UI'; font-size: 10pt; }}
-QTabWidget::pane {{ border: 1px solid #d1d5db; top: -1px; background: white; }}
-QTabBar::tab {{ padding: 7px 16px; background: #e5e7eb; border: 1px solid #d1d5db; border-bottom: none; }}
-QTabBar::tab:selected {{ background: white; color: {VERDE}; font-weight: 600; }}
-QPushButton {{ padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 4px; background: #f8fafc; }}
-QPushButton:hover {{ background: #eef2f7; }}
-QPushButton#primario {{ background: {VERDE}; color: white; border-color: {VERDE}; font-weight: 600; }}
-QPushButton#primario:hover {{ background: #0b6b3a; }}
-QPushButton#perigo {{ color: #b91c1c; }}
-QPushButton:disabled {{ color: #9ca3af; background: #f3f4f6; }}
-QHeaderView::section {{ background: {VERDE}; color: white; padding: 5px; border: none;
-                        border-right: 1px solid #0b6b3a; font-weight: 600; }}
-QTableWidget {{ gridline-color: #e5e7eb; selection-background-color: #cfe8da; selection-color: black; }}
-QGroupBox {{ font-weight: 600; border: 1px solid #d1d5db; border-radius: 6px; margin-top: 10px; padding-top: 8px; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {VERDE}; }}
-QLineEdit, QComboBox, QPlainTextEdit {{ padding: 4px; border: 1px solid #cbd5e1; border-radius: 4px; background: white; }}
-QComboBox {{ combobox-popup: 0; color: #111827; }}
-QComboBox QAbstractItemView {{ background: white; color: #111827; border: 1px solid #94a3b8; outline: 0;
-                               selection-background-color: #e6f0ea; selection-color: {VERDE}; padding: 2px; }}
-QComboBox QAbstractItemView::item {{ min-height: 24px; padding: 2px 8px; color: #111827; background: white; }}
-QComboBox QAbstractItemView::item:hover {{ background: #e6f0ea; color: {VERDE}; }}
-QComboBox QAbstractItemView::item:selected {{ background: #d1e7da; color: {VERDE}; font-weight: 600; }}
-"""
+# Cores e estilos da interface: ver tema.py (tema claro/escuro).
 
 
-def icone_copiar(cor="#374151"):
+def icone_copiar(cor=None):
     """Ícone de copiar (duas folhas sobrepostas) desenhado na hora — não depende de arquivo/fonte."""
     pm = QPixmap(18, 18); pm.fill(Qt.transparent)
     p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(QPen(QColor(cor), 1.6)); p.setBrush(QColor("white"))
+    p.setPen(QPen(QColor(cor or tema.cor("icone")), 1.6)); p.setBrush(QColor(tema.cor("superficie")))
     p.drawRoundedRect(2.5, 2.5, 9, 10, 1.5, 1.5)
     p.drawRoundedRect(6.5, 5.5, 9, 10, 1.5, 1.5)
     p.end()
@@ -116,8 +98,6 @@ class DelegadoLinhaSelecionada(QStyledItemDelegate):
     """Destaca a linha selecionada sem trocar a cor de fundo (que indica a prioridade):
     texto em negrito e maior, e borda verde contornando a linha."""
 
-    COR_BORDA = QColor(VERDE)
-
     def initStyleOption(self, opt, index):
         super().initStyleOption(opt, index)
         if opt.state & QStyle.State_Selected:
@@ -143,7 +123,7 @@ class DelegadoLinhaSelecionada(QStyledItemDelegate):
         tabela = self.parent()
         ultima = max((c for c in range(index.model().columnCount()) if not tabela.isColumnHidden(c)), default=0)
         painter.save()
-        painter.setPen(QPen(self.COR_BORDA, 2))
+        painter.setPen(QPen(QColor(tema.cor("destaque")), 2))
         painter.drawLine(r.left(), r.top() + 1, r.right(), r.top() + 1)
         painter.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
         if index.column() == 0:
@@ -290,14 +270,25 @@ class DialogoEmpresa(QDialog):
 # ================================================================== cartões
 class Cartao(QFrame):
     def __init__(self, titulo, cor):
+        """cor: função que devolve a cor de destaque do cartão no tema atual."""
         super().__init__()
-        self.setStyleSheet(f"QFrame {{ background: white; border: 1px solid #e5e7eb; border-left: 5px solid {cor};"
-                           f" border-radius: 6px; }} QLabel {{ border: none; }}")
+        self.setObjectName("cartao")
+        self._cor = cor
         lay = QVBoxLayout(self); lay.setContentsMargins(12, 8, 12, 8)
-        self.t = QLabel(titulo); self.t.setStyleSheet("color:#6b7280; font-size:9pt;")
-        self.v = QLabel("—"); self.v.setStyleSheet(f"color:{cor}; font-size:18pt; font-weight:700;")
-        self.s = QLabel(""); self.s.setStyleSheet("color:#6b7280; font-size:8.5pt;")
+        self.t = QLabel(titulo)
+        self.v = QLabel("—")
+        self.s = QLabel("")
         lay.addWidget(self.t); lay.addWidget(self.v); lay.addWidget(self.s)
+        self.aplicar_tema()
+
+    def aplicar_tema(self):
+        cor, suave = self._cor(), tema.cor("suave")
+        self.setStyleSheet(f"QFrame#cartao {{ background: {tema.cor('superficie')}; border: 1px solid {tema.cor('borda_suave')};"
+                           f" border-left: 5px solid {cor}; border-radius: 6px; }}"
+                           f" QLabel {{ border: none; background: transparent; }}")
+        self.t.setStyleSheet(f"color:{suave}; font-size:9pt;")
+        self.v.setStyleSheet(f"color:{cor}; font-size:18pt; font-weight:700;")
+        self.s.setStyleSheet(f"color:{suave}; font-size:8.5pt;")
 
     def definir(self, valor, sub=""):
         self.v.setText(str(valor)); self.s.setText(sub)
@@ -320,6 +311,8 @@ class Janela(QMainWindow):
         self.thread = None
         self.worker = None
         self.usuario = getpass.getuser()
+        self._veu = None          # "foto" da tela antiga durante a troca de tema
+        self._anim_tema = None
 
         central = QWidget(); self.setCentralWidget(central)
         raiz = QVBoxLayout(central); raiz.setContentsMargins(10, 8, 10, 8)
@@ -332,8 +325,18 @@ class Janela(QMainWindow):
         self.abas.addTab(self._aba_log(), "Log")
         raiz.addWidget(self.abas, 1)
 
+        # troca de tema: canto direito da linha das abas (sempre visível)
+        self.bt_tema = QPushButton(); self.bt_tema.setObjectName("tema"); self.bt_tema.setCursor(Qt.PointingHandCursor)
+        self.bt_tema.setToolTip("Alternar entre tema claro e escuro (Ctrl+Shift+T)")
+        self.bt_tema.clicked.connect(self._alternar_tema)
+        self._texto_bt_tema()
+        self.abas.setCornerWidget(self.bt_tema, Qt.TopRightCorner)
+
         self.barra_prog = QProgressBar(); self.barra_prog.setVisible(False); self.barra_prog.setMaximumHeight(16)
         self.statusBar().addPermanentWidget(self.barra_prog, 1)
+
+        atalho = QShortcut(QKeySequence("Ctrl+Shift+T"), self)
+        atalho.activated.connect(self._alternar_tema)
 
         self._recarregar_combo()
         if not self.empresas:
@@ -371,20 +374,61 @@ class Janela(QMainWindow):
             lay.addWidget(b)
         return w
 
+    # ----------------------------------------------------------- tema
+    def _texto_bt_tema(self):
+        self.bt_tema.setText("🌙 Escuro" if tema.atual() == "claro" else "☀ Claro")
+
+    def _alternar_tema(self):
+        """Troca claro/escuro com transição suave: uma foto da tela antiga fica por cima
+        e vai sumindo aos poucos, revelando o novo tema por baixo."""
+        if self._anim_tema is not None:          # clicou de novo no meio da transição
+            self._anim_tema.stop(); self._fim_transicao()
+        veu = QLabel(self); veu.setPixmap(self.grab()); veu.setGeometry(self.rect())
+        veu.setAttribute(Qt.WA_TransparentForMouseEvents); veu.show(); veu.raise_()
+        self._veu = veu
+
+        novo = tema.outro()
+        tema.aplicar(QApplication.instance(), novo)
+        tema.salvar_preferencia(novo)
+        self._aplicar_tema_janela()
+
+        efeito = QGraphicsOpacityEffect(veu); efeito.setOpacity(1.0); veu.setGraphicsEffect(efeito)
+        anim = QPropertyAnimation(efeito, b"opacity", self)
+        anim.setDuration(650); anim.setStartValue(1.0); anim.setEndValue(0.0)
+        anim.setEasingCurve(QEasingCurve.InOutCubic)
+        anim.finished.connect(self._fim_transicao)
+        self._anim_tema = anim
+        anim.start()
+
+    def _fim_transicao(self):
+        if self._veu is not None:
+            self._veu.deleteLater(); self._veu = None
+        self._anim_tema = None
+
+    def _aplicar_tema_janela(self):
+        """Recolore o que tem cor própria (cartões, rótulos, linhas das tabelas)."""
+        self._texto_bt_tema()
+        for c in (self.c_total, self.c_crit, self.c_aten, self.c_transp, self.c_pend):
+            c.aplicar_tema()
+        self.aviso_vazio.setStyleSheet(f"color:{tema.cor('suave')}; font-size:12pt; padding:30px;")
+        self.a_hist.setStyleSheet(f"color:{tema.cor('suave')};font-size:8.5pt")
+        self._preencher_tabela()
+        self._preencher_geral()
+
     # ----------------------------------------------------------- painel
     def _aba_painel(self):
         w = QWidget(); lay = QVBoxLayout(w)
 
         self.aviso_vazio = QLabel(); self.aviso_vazio.setAlignment(Qt.AlignCenter)
-        self.aviso_vazio.setStyleSheet("color:#6b7280; font-size:12pt; padding:30px;")
+        self.aviso_vazio.setStyleSheet(f"color:{tema.cor('suave')}; font-size:12pt; padding:30px;")
         lay.addWidget(self.aviso_vazio)
 
         cards = QHBoxLayout()
-        self.c_total = Cartao("Notas aguardando confirmação", VERDE)
-        self.c_crit = Cartao("Críticas / vencidas (< 30 dias)", CORES["critica"][0])
-        self.c_aten = Cartao("Atenção (30 a 59 dias)", CORES["atencao"][0])
-        self.c_transp = Cartao("Transporte não informado", "#c2410c")
-        self.c_pend = Cartao("Sem ação da equipe", "#1d4ed8")
+        self.c_total = Cartao("Notas aguardando confirmação", lambda: tema.cor("destaque"))
+        self.c_crit = Cartao("Críticas / vencidas (< 30 dias)", lambda: tema.prioridade("critica")[0])
+        self.c_aten = Cartao("Atenção (30 a 59 dias)", lambda: tema.prioridade("atencao")[0])
+        self.c_transp = Cartao("Transporte não informado", lambda: tema.cor("laranja"))
+        self.c_pend = Cartao("Sem ação da equipe", lambda: tema.cor("azul"))
         for c in (self.c_total, self.c_crit, self.c_aten, self.c_transp, self.c_pend):
             cards.addWidget(c)
         lay.addLayout(cards)
@@ -440,7 +484,7 @@ class Janela(QMainWindow):
         self.a_obs = QPlainTextEdit(); self.a_obs.setFixedHeight(70)
         self.a_salvar = QPushButton("Salvar ação"); self.a_salvar.setObjectName("primario")
         self.a_salvar.clicked.connect(self._salvar_acao)
-        self.a_hist = QLabel(""); self.a_hist.setWordWrap(True); self.a_hist.setStyleSheet("color:#6b7280;font-size:8.5pt")
+        self.a_hist = QLabel(""); self.a_hist.setWordWrap(True); self.a_hist.setStyleSheet(f"color:{tema.cor('suave')};font-size:8.5pt")
         fl.addRow("Status:", self.a_status); fl.addRow("Responsável:", self.a_resp)
         fl.addRow("Observação:", self.a_obs)
         bts = QHBoxLayout()
@@ -609,7 +653,7 @@ class Janela(QMainWindow):
                     continue
             dias = st.dias_restantes(n)
             r = self.tabela.rowCount(); self.tabela.insertRow(r)
-            cor_txt, cor_fundo, rotulo = CORES[p]
+            (cor_txt, cor_fundo), rotulo = tema.prioridade(p), CORES[p][2]
             valores = [
                 Item(rotulo, ORDEM_PRIOR[p]),
                 Item("" if dias is None else dias, 99999 if dias is None else dias, Qt.AlignCenter),
@@ -630,7 +674,7 @@ class Janela(QMainWindow):
                 if c in (0, 1):
                     it.setForeground(QColor(cor_txt)); f = it.font(); f.setBold(True); it.setFont(f)
                 if c == 9 and st.transporte_pendente(n):
-                    it.setForeground(QColor("#c2410c"))
+                    it.setForeground(QColor(tema.cor("laranja")))
                 if p == "fora":
                     f = it.font(); f.setItalic(True); it.setFont(f)
                 self.tabela.setItem(r, c, it)
@@ -674,7 +718,7 @@ class Janela(QMainWindow):
         self._habilitar_detalhe(True)
         g, d = nota.get("grid", {}), nota.get("detalhe", {})
         p = st.prioridade(nota); dias = st.dias_restantes(nota)
-        cor_txt, cor_fundo, rot = CORES[p]
+        (cor_txt, cor_fundo), rot = tema.prioridade(p), CORES[p][2]
         self.d_titulo.setText(f"NF {g.get('Nº Nota Fiscal', '')} — {g.get('Razão Social', '')}")
         extra = f" · {dias} dia(s) para a vistoria (limite {g.get('Data Limite da Vistoria', '')})" if dias is not None else ""
         if p == "fora":
@@ -709,14 +753,14 @@ class Janela(QMainWindow):
             ("Extraído em", st.formatar_data_hora(nota.get("atualizado_em"))),
         ]
         for i, (k, v) in enumerate(campos):
-            lk = QLabel(k + ":"); lk.setStyleSheet("color:#6b7280;")
+            lk = QLabel(k + ":"); lk.setStyleSheet(f"color:{tema.cor('suave')};")
             if k == "Nº Chave de Acesso" and v:
                 lv = self._campo_chave(v)
             else:
                 lv = QLabel(v or "—"); lv.setWordWrap(True); lv.setTextInteractionFlags(Qt.TextSelectableByMouse)
             self.d_grid.addWidget(lk, i, 0, Qt.AlignTop); self.d_grid.addWidget(lv, i, 1)
         if nota.get("erro_detalhe"):
-            le = QLabel("⚠ Detalhe não lido: " + nota["erro_detalhe"]); le.setStyleSheet("color:#b91c1c;")
+            le = QLabel("⚠ Detalhe não lido: " + nota["erro_detalhe"]); le.setStyleSheet(f"color:{tema.cor('erro')};")
             le.setWordWrap(True); self.d_grid.addWidget(le, len(campos), 0, 1, 2)
 
         info = d.get("Informações Complementares de Interesse do Contribuinte", "")
@@ -748,12 +792,12 @@ class Janela(QMainWindow):
             self.x_info.setText(""); self.x_info.setStyleSheet("")
         elif caminho:
             self.x_info.setText(f"✔ Baixado em {st.formatar_data_hora(em)}")
-            self.x_info.setStyleSheet(f"color:{VERDE}; font-weight:600;")
+            self.x_info.setStyleSheet(f"color:{tema.cor('destaque')}; font-weight:600;")
             self.x_info.setToolTip(str(caminho))
         else:
             self.x_info.setText("XML ainda não baixado — será baixado na próxima atualização da empresa."
                                 if chave else "Sem chave de acesso: não é possível baixar o XML.")
-            self.x_info.setStyleSheet("color:#6b7280;")
+            self.x_info.setStyleSheet(f"color:{tema.cor('suave')};")
             self.x_info.setToolTip("")
         self.bt_xml.setEnabled(caminho is not None)
         self.bt_pasta_xml.setEnabled(bool(nota and emp))
@@ -818,7 +862,7 @@ class Janela(QMainWindow):
                      Item(st.float_para_br(val), val, Qt.AlignRight),
                      Item(st.formatar_data_hora(d.get("ultima_atualizacao")), d.get("ultima_atualizacao") or "")]
             if crit:
-                itens[3].setForeground(QColor(CORES["critica"][0]))
+                itens[3].setForeground(QColor(tema.prioridade("critica")[0]))
                 f = itens[3].font(); f.setBold(True); itens[3].setFont(f)
             itens[0].setData(Qt.UserRole + 1, e["Inscricao Suframa"])
             for c, it in enumerate(itens):
@@ -1017,7 +1061,7 @@ class Janela(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setStyleSheet(ESTILO)
+    tema.aplicar(app, tema.preferencia_salva())   # claro por padrão; não depende do modo do Windows
     j = Janela(); j.show()
     sys.exit(app.exec())
 
