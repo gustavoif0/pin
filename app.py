@@ -26,7 +26,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QListView, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter,
+    QListView, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter,
     QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -667,7 +667,7 @@ class Janela(QMainWindow):
 
     def _painel_detalhe(self):
         sc = QScrollArea(); sc.setWidgetResizable(True)
-        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)   # chave de 44 dígitos não fica cortada
         w = QWidget(); sc.setWidget(w)
         lay = QVBoxLayout(w)
 
@@ -730,6 +730,8 @@ class Janela(QMainWindow):
         l4.addWidget(self.d_itens)
         lay.addWidget(g4)
         lay.addStretch()
+        for grupo in w.findChildren(QGroupBox):      # cada grupo mantém a altura que precisa: o painel rola
+            grupo.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self._habilitar_detalhe(False)
         return sc
 
@@ -967,16 +969,18 @@ class Janela(QMainWindow):
             ("ICMS Desonerado 7-Suframa", d.get('Indicação do Valor do ICMS Desonerado pelo Motivo "7-Suframa"')),
             ("Extraído em", st.formatar_data_hora(nota.get("atualizado_em"))),
         ]
-        for i, (k, v) in enumerate(campos):
+        i = 0
+        for k, v in campos:
             lk = QLabel(k + ":"); lk.setStyleSheet(f"color:{tema.cor('suave')};")
-            if k == "Nº Chave de Acesso" and v:
-                lv = self._campo_chave(v)
-            else:
-                lv = QLabel(v or "—"); lv.setWordWrap(True); lv.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            self.d_grid.addWidget(lk, i, 0, Qt.AlignTop); self.d_grid.addWidget(lv, i, 1)
+            if k == "Nº Chave de Acesso" and v:           # 44 dígitos: linha própria, para não alargar o painel
+                self.d_grid.addWidget(lk, i, 0, 1, 2); i += 1
+                self.d_grid.addWidget(self._campo_chave(v), i, 0, 1, 2); i += 1
+                continue
+            lv = QLabel(v or "—"); lv.setWordWrap(True); lv.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            self.d_grid.addWidget(lk, i, 0, Qt.AlignTop); self.d_grid.addWidget(lv, i, 1); i += 1
         if nota.get("erro_detalhe"):
             le = QLabel("⚠ Detalhe não lido: " + nota["erro_detalhe"]); le.setStyleSheet(f"color:{tema.cor('erro')};")
-            le.setWordWrap(True); self.d_grid.addWidget(le, len(campos), 0, 1, 2)
+            le.setWordWrap(True); self.d_grid.addWidget(le, i, 0, 1, 2)
 
         info = d.get("Informações Complementares de Interesse do Contribuinte", "")
         fisco = d.get("Informações Adicionais de Interesse do Fisco", "")
