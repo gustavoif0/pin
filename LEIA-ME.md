@@ -9,6 +9,15 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 2. Aba **Empresas** → **+ Nova empresa** (Empresa, Inscrição Suframa, Login, Senha).
 3. Escolha a empresa no topo → **⟳ Atualizar empresa** (ou **Atualizar todas**).
 
+## Ajuda dentro do app
+- Botão **❓ Ajuda** (canto direito da linha das abas) ou tecla **F1**: manual rápido com o que cada parte faz
+  e como usar. Texto em `ajuda.py`. A caixa “Mostrar esta ajuda ao abrir o app” faz a ajuda abrir sempre.
+- **▶ Tutorial guiado** (na janela de ajuda): escurece a tela e ilumina, passo a passo, onde clicar (efeito
+  holofote); espera o clique do usuário para seguir. Em botões que executariam algo, o clique só avança o
+  tutorial — nada é executado. No fim: **Entendi** ou **Fazer novamente**. **Esc** sai a qualquer momento.
+  Roteiro em `tutorial.py` (`passos_padrao`).
+- Na **primeira abertura** o app sugere o tutorial (Fazer o tutorial / Ver a ajuda / Agora não).
+
 ## Arquivos
 | Arquivo | Conteúdo |
 |---|---|
