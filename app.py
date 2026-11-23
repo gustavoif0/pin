@@ -12,6 +12,8 @@ Abas:
 from __future__ import annotations
 
 import getpass
+import html
+import re
 import sys
 import traceback
 from datetime import datetime
@@ -25,9 +27,11 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListView, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter,
-    QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+import nfe_xml
 import storage as st
 import tema
 
@@ -133,6 +137,11 @@ class DelegadoLinhaSelecionada(QStyledItemDelegate):
         painter.restore()
 
 
+def _uf_emit(emit):
+    e = emit.get("enderEmit", {}) if isinstance(emit, dict) else {}
+    return e.get("UF", "") if isinstance(e, dict) else ""
+
+
 def chave_data(txt):
     d = st.br_para_data(txt)
     return d.toordinal() if d else 0
@@ -229,6 +238,186 @@ class WorkerAbrir(QObject):
             self.terminou.emit("")
         except Exception as e:
             self.terminou.emit(str(e).splitlines()[0] if str(e) else type(e).__name__)
+
+
+class WorkerXML(QObject):
+    """Consulta o XML no consultadanfe.com (Envio em Lote, 20 chaves por vez; por nota = lote de 1)
+    e importa todos os campos. Mesmos sinais do Worker, para reaproveitar a barra/log/erros."""
+    log = Signal(str)
+    progresso = Signal(int, int)
+    empresa_iniciada = Signal(str)
+    empresa_concluida = Signal(dict, dict)
+    empresa_erro = Signal(dict, str)
+    terminou = Signal()
+
+    def __init__(self, empresa, chaves, headless, descricao):
+        super().__init__()
+        self.empresa, self.chaves, self.headless, self.descricao = empresa, chaves, headless, descricao
+        self._cancelar = False
+
+    def cancelar(self):
+        self._cancelar = True
+
+    def rodar(self):
+        from simnac_scraper import Cancelado
+        from xml_downloader import BaixadorXML
+        emp = self.empresa
+        self.empresa_iniciada.emit(emp["Empresa"])
+        self.log.emit(f"\n===== XML — {self.descricao} — {emp['Empresa']} — {datetime.now():%d/%m/%Y %H:%M:%S} =====")
+        try:
+            salvas, faltando = BaixadorXML(log=self.log.emit, cancelado=lambda: self._cancelar,
+                                           headless=self.headless).baixar(emp, self.chaves)
+            self.log.emit(f"✔ XML: {len(salvas)} de {len(self.chaves)} baixado(s) e importado(s) em {st.pasta_xml(emp)}")
+            if faltando:
+                self.log.emit("⚠ XML não encontrado no consultadanfe.com:\n   " + "\n   ".join(faltando))
+                self.empresa_erro.emit(emp, f"{len(faltando)} XML não encontrado(s) — veja a aba Log")
+        except Cancelado as e:
+            self.log.emit(f"✖ {e}")
+            self.empresa_erro.emit(emp, str(e))
+        except Exception as e:
+            self.log.emit(f"✖ XML: {e}\n{traceback.format_exc(limit=3)}")
+            self.empresa_erro.emit(emp, f"consulta do XML — {str(e).splitlines()[0] if str(e) else type(e).__name__}")
+        finally:
+            self.empresa_concluida.emit(emp, st.carregar_dados_empresa(emp))
+            self.terminou.emit()
+
+
+# ============================================================ janela da NF-e
+COLS_NUMERICAS_XML = {"Qtd.", "Valor unit.", "Valor produto", "Desconto", "Frete", "BC ICMS", "Alíq. ICMS",
+                      "Valor ICMS", "ICMS desonerado", "BC ICMS ST", "Valor ICMS ST", "Alíq. IPI", "Valor IPI",
+                      "Valor PIS", "Valor COFINS", "Valor IBS", "Valor CBS"}
+
+
+def _float(txt):
+    try:
+        return float(txt)
+    except (TypeError, ValueError):
+        return None
+
+
+class DialogoNFe(QDialog):
+    """Todos os dados da NF-e lidos do XML: resumo, itens com impostos e a árvore com todos os campos."""
+
+    def __init__(self, parent, dados: dict, caminho_xml=None):
+        super().__init__(parent)
+        self.dados, self.caminho_xml = dados, caminho_xml
+        a = dados.get("arvore", {})
+        ide, emit = a.get("ide", {}), a.get("emit", {})
+        self.setWindowTitle(f"NF-e {ide.get('nNF', '')} — {emit.get('xNome', '')}")
+        tela = QGuiApplication.primaryScreen().availableGeometry()
+        self.resize(min(1200, tela.width() - 40), min(780, tela.height() - 60))
+        lay = QVBoxLayout(self)
+
+        topo = QLabel(f"<b>Chave:</b> {dados.get('chave', '')} &nbsp;·&nbsp; <b>Leiaute:</b> {dados.get('versao', '')}"
+                      f" &nbsp;·&nbsp; <b>Importado em:</b> {st.formatar_data_hora(dados.get('importado_em'))}")
+        topo.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(topo)
+
+        abas = QTabWidget()
+        abas.addTab(self._aba_resumo(), "Resumo")
+        itens = dados.get("itens", [])
+        abas.addTab(self._aba_itens(itens), f"Itens ({len(itens)})")
+        abas.addTab(self._aba_campos(), f"Todos os campos ({len(nfe_xml.todos_os_campos(a))})")
+        lay.addWidget(abas, 1)
+
+        bts = QHBoxLayout()
+        b_xml = QPushButton("Abrir XML"); b_xml.setEnabled(bool(caminho_xml))
+        b_xml.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(caminho_xml))))
+        b_ch = QPushButton("Copiar chave")
+        b_ch.clicked.connect(lambda: QGuiApplication.clipboard().setText(dados.get("chave", "")))
+        b_ok = QPushButton("Fechar"); b_ok.setObjectName("primario"); b_ok.clicked.connect(self.accept)
+        bts.addWidget(b_xml); bts.addWidget(b_ch); bts.addStretch(); bts.addWidget(b_ok)
+        lay.addLayout(bts)
+
+    def _aba_resumo(self):
+        sc = QScrollArea(); sc.setWidgetResizable(True)
+        w = QWidget(); sc.setWidget(w)
+        grade = QGridLayout(w)
+        secoes = list(self.dados.get("resumo", {}).items())
+        # duas colunas: identificação/protocolo/totais à esquerda, pessoas/transporte à direita
+        esquerda = {"Identificação", "Protocolo", "Totais", "IBS / CBS (Reforma Tributária)", "Cobrança e pagamento"}
+        col_l = QVBoxLayout(); col_r = QVBoxLayout()
+        for nome, linhas in secoes:
+            g = QGroupBox(nome); f = QFormLayout(g)
+            for k, v in linhas:
+                lv = QLabel(v); lv.setWordWrap(True); lv.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                lk = QLabel(k + ":"); lk.setStyleSheet(f"color:{tema.cor('suave')};")
+                f.addRow(lk, lv)
+            (col_l if nome in esquerda else col_r).addWidget(g)
+        col_l.addStretch(); col_r.addStretch()
+        grade.addLayout(col_l, 0, 0); grade.addLayout(col_r, 0, 1)
+        grade.setColumnStretch(0, 1); grade.setColumnStretch(1, 1)
+        return sc
+
+    def _aba_itens(self, itens):
+        cols = [c for c, _ in nfe_xml.COLUNAS_ITENS if any(it.get(c) for it in itens)]
+        t = QTableWidget(len(itens), len(cols))
+        t.setHorizontalHeaderLabels(cols); t.verticalHeader().setVisible(False)
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers); t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        for r, it in enumerate(itens):
+            for c, col in enumerate(cols):
+                bruto = it.get("_bruto", {}).get(col, "")
+                num = _float(bruto) if col in COLS_NUMERICAS_XML or col == "Item" else None
+                t.setItem(r, c, Item(it.get(col, ""), num if num is not None else it.get(col, ""),
+                                     Qt.AlignRight if col in COLS_NUMERICAS_XML else None))
+        t.setSortingEnabled(True)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        if "Descrição" in cols:
+            i = cols.index("Descrição")
+            t.horizontalHeader().setSectionResizeMode(i, QHeaderView.Interactive); t.setColumnWidth(i, 320)
+        return t
+
+    def _aba_campos(self):
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(0, 6, 0, 0)
+        self.busca = QLineEdit(); self.busca.setPlaceholderText("Filtrar campos (nome, tag ou valor)…")
+        self.arvore = QTreeWidget(); self.arvore.setColumnCount(3)
+        self.arvore.setHeaderLabels(["Campo", "Valor", "Tag"])
+        self.arvore.setAlternatingRowColors(True)
+        raiz = QTreeWidgetItem(["NF-e (infNFe)", "", "infNFe"]); self.arvore.addTopLevelItem(raiz)
+        self._montar(raiz, self.dados.get("arvore", {}))
+        if self.dados.get("protocolo"):
+            rp = QTreeWidgetItem([nfe_xml.rotulo("infProt"), "", "infProt"]); self.arvore.addTopLevelItem(rp)
+            self._montar(rp, self.dados["protocolo"])
+        self.arvore.expandToDepth(1)
+        self.arvore.header().setSectionResizeMode(0, QHeaderView.Interactive); self.arvore.setColumnWidth(0, 330)
+        self.arvore.setColumnWidth(1, 560)
+        self.busca.textChanged.connect(self._filtrar)
+        lay.addWidget(self.busca); lay.addWidget(self.arvore, 1)
+        return w
+
+    def _montar(self, pai, no):
+        for k in nfe_xml.ordenar(no):
+            v = no[k]
+            if k == "#texto":
+                continue
+            elementos = v if isinstance(v, list) else [v]
+            for i, el in enumerate(elementos, 1):
+                nome = nfe_xml.rotulo(k)
+                if isinstance(v, list) or k == "det":
+                    n_item = el.get("@nItem") or el.get("nItem") if isinstance(el, dict) else ""
+                    nome += f" {n_item or i}"
+                if isinstance(el, dict):
+                    it = QTreeWidgetItem([nome, "", k]); pai.addChild(it); self._montar(it, el)
+                else:
+                    it = QTreeWidgetItem([nome, nfe_xml.formatar(k, el), k]); pai.addChild(it)
+                    it.setToolTip(1, el)
+
+    def _filtrar(self, txt):
+        txt = txt.strip().lower()
+
+        def visivel(it, pai_casou=False):
+            casou = not txt or any(txt in it.text(c).lower() for c in range(3))
+            filhos = [visivel(it.child(i), pai_casou or casou) for i in range(it.childCount())]
+            mostrar = casou or pai_casou or any(filhos)
+            it.setHidden(not mostrar)
+            return casou or any(filhos)
+
+        for i in range(self.arvore.topLevelItemCount()):
+            visivel(self.arvore.topLevelItem(i))
+        if txt:
+            self.arvore.expandAll()
+        else:
+            self.arvore.collapseAll(); self.arvore.expandToDepth(1)
 
 
 # ============================================================ diálogo empresa
@@ -447,6 +636,11 @@ class Janela(QMainWindow):
              x.toggled if isinstance(x, QCheckBox) else x.currentIndexChanged).connect(self._preencher_tabela)
         filtros.addWidget(self.f_busca, 2); filtros.addWidget(self.f_prior); filtros.addWidget(self.f_status)
         filtros.addWidget(self.f_fora)
+        self.bt_xml_lote = QPushButton("⬇ XML pendentes")
+        self.bt_xml_lote.setToolTip("Consulta no consultadanfe.com (Envio em Lote, 20 chaves por vez) o XML das notas\n"
+                                    "da empresa que ainda não têm XML, e importa todos os campos.")
+        self.bt_xml_lote.clicked.connect(self._consultar_xml_lote)
+        filtros.addWidget(self.bt_xml_lote)
         lay.addLayout(filtros)
 
         split = QSplitter(Qt.Horizontal)
@@ -464,6 +658,7 @@ class Janela(QMainWindow):
         self.tabela.setItemDelegate(DelegadoLinhaSelecionada(self.tabela))
         self.tabela.verticalHeader().setDefaultSectionSize(28)  # espaço para a fonte maior da linha selecionada
         self.tabela.itemSelectionChanged.connect(self._selecionar_nota)
+        self.tabela.cellDoubleClicked.connect(lambda *_: self._ver_nfe())
         split.addWidget(self.tabela)
         split.addWidget(self._painel_detalhe())
         split.setSizes([980, 500])
@@ -499,11 +694,22 @@ class Janela(QMainWindow):
         self.grupo_acao = g
 
         # ---- XML da NF-e
-        gx = QGroupBox("XML da NF-e"); hx = QHBoxLayout(gx)
+        gx = QGroupBox("XML da NF-e"); vx = QVBoxLayout(gx)
         self.x_info = QLabel(""); self.x_info.setWordWrap(True)
+        hx = QGridLayout(); hx.setHorizontalSpacing(6); hx.setVerticalSpacing(6)
+        self.bt_ver_nfe = QPushButton("Ver NF-e completa"); self.bt_ver_nfe.setObjectName("primario")
+        self.bt_ver_nfe.setToolTip("Resumo, itens com impostos e todos os campos lidos do XML (ou duplo clique na nota)")
+        self.bt_ver_nfe.clicked.connect(self._ver_nfe)
+        self.bt_consultar_xml = QPushButton("Consultar XML")
+        self.bt_consultar_xml.setToolTip("Consulta o XML desta nota no consultadanfe.com e importa os campos")
+        self.bt_consultar_xml.clicked.connect(self._consultar_xml_nota)
         self.bt_xml = QPushButton("Abrir XML"); self.bt_xml.clicked.connect(self._abrir_xml)
         self.bt_pasta_xml = QPushButton("Abrir pasta"); self.bt_pasta_xml.clicked.connect(self._abrir_pasta_xml)
-        hx.addWidget(self.x_info, 1); hx.addWidget(self.bt_xml); hx.addWidget(self.bt_pasta_xml)
+        for n, b in enumerate((self.bt_ver_nfe, self.bt_consultar_xml, self.bt_xml, self.bt_pasta_xml)):
+            hx.addWidget(b, n // 2, n % 2)
+        self.x_resumo = QLabel(""); self.x_resumo.setWordWrap(True); self.x_resumo.setTextFormat(Qt.RichText)
+        self.x_resumo.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        vx.addWidget(self.x_info); vx.addLayout(hx); vx.addWidget(self.x_resumo)
         lay.addWidget(gx)
 
         # ---- dados da nota
@@ -636,6 +842,11 @@ class Janela(QMainWindow):
         prior_sel = next((k for k, v in CORES.items() if v[2] == prior_txt), None)
         status_sel = self.f_status.currentText() if self.f_status.currentIndex() > 0 else None
         mostrar_fora = self.f_fora.isChecked()
+
+        emp_sel = self._empresa_sel()
+        pend = len(st.chaves_sem_xml(emp_sel, self.dados_emp)) if emp_sel and self.dados_emp else 0
+        self.bt_xml_lote.setText(f"⬇ XML pendentes ({pend})")
+        self.bt_xml_lote.setEnabled(pend > 0 and self.thread is None)
 
         id_sel = self.nota_atual.get("id") if self.nota_atual else None
         self.tabela.setSortingEnabled(False)
@@ -785,13 +996,15 @@ class Janela(QMainWindow):
             self.d_itens.resizeColumnsToContents()
 
     def _atualizar_xml(self, nota):
-        """Mostra se o XML da nota já está na pasta da empresa e quando foi baixado."""
+        """Mostra se o XML da nota já está na pasta, quando foi baixado e um resumo dos campos importados."""
         emp = self._empresa_sel()
         caminho, em = (None, None)
         chave = st.so_digitos((nota or {}).get("detalhe", {}).get("Nº Chave de Acesso"))
         if nota and emp and chave:
             caminho, em = st.xml_da_nota(emp, chave)
         self.xml_atual = caminho
+        self.dados_xml_atual = st.dados_xml(emp, chave) if caminho else None
+        livre = self.thread is None
         if not nota:
             self.x_info.setText(""); self.x_info.setStyleSheet("")
         elif caminho:
@@ -799,12 +1012,93 @@ class Janela(QMainWindow):
             self.x_info.setStyleSheet(f"color:{tema.cor('destaque')}; font-weight:600;")
             self.x_info.setToolTip(str(caminho))
         else:
-            self.x_info.setText("XML ainda não baixado — será baixado na próxima atualização da empresa."
-                                if chave else "Sem chave de acesso: não é possível baixar o XML.")
+            self.x_info.setText("XML ainda não baixado — clique em “Consultar XML” (ou ele é baixado na próxima "
+                                "atualização da empresa)." if chave else "Sem chave de acesso: não é possível baixar o XML.")
             self.x_info.setStyleSheet(f"color:{tema.cor('suave')};")
             self.x_info.setToolTip("")
+        self.bt_consultar_xml.setText("Consultar de novo" if caminho else "Consultar XML")
+        self.bt_consultar_xml.setEnabled(bool(nota and emp and len(chave) == 44 and livre))
+        self.bt_ver_nfe.setEnabled(bool(self.dados_xml_atual and not self.dados_xml_atual.get("erro")))
         self.bt_xml.setEnabled(caminho is not None)
         self.bt_pasta_xml.setEnabled(bool(nota and emp))
+        self.x_resumo.setText(self._html_resumo_xml(self.dados_xml_atual))
+        self.x_resumo.setVisible(bool(self.dados_xml_atual))
+
+    def _html_resumo_xml(self, d):
+        """Principais campos do XML, para conferir sem abrir a janela da NF-e."""
+        if not d:
+            return ""
+        if d.get("erro"):
+            return f"<span style='color:{tema.cor('erro')}'>⚠ {html.escape(d['erro'])}</span>"
+        a = d.get("arvore", {}); ide, emit, dest = a.get("ide", {}), a.get("emit", {}), a.get("dest", {})
+        tot = a.get("total", {}).get("ICMSTot", {}) if isinstance(a.get("total"), dict) else {}
+        prot = d.get("protocolo", {})
+        itens = d.get("itens", [])
+        cfops = sorted({it.get("CFOP", "") for it in itens if it.get("CFOP")})
+        ncms = sorted({it.get("NCM", "") for it in itens if it.get("NCM")})
+        linhas = [
+            ("Emitente", f"{emit.get('xNome', '')} — {nfe_xml.formatar('CNPJ', emit.get('CNPJ') or emit.get('CPF', ''))}"
+                         f" — IE {emit.get('IE', '')} ({_uf_emit(emit)})"),
+            ("Destinatário", f"{dest.get('xNome', '')} — SUFRAMA {dest.get('ISUF', '—')}"),
+            ("NF / série", f"{ide.get('nNF', '')} / {ide.get('serie', '')} — emitida em "
+                           f"{nfe_xml.formatar('dhEmi', ide.get('dhEmi', ''))}"),
+            ("Natureza", ide.get("natOp", "")),
+            ("CFOP / NCM", f"{', '.join(cfops)} / {', '.join(ncms[:6])}{' …' if len(ncms) > 6 else ''}"),
+            ("Itens", str(len(itens))),
+            ("Valor da NF-e", "R$ " + nfe_xml.formatar("vNF", tot.get("vNF", ""))),
+            ("ICMS / desonerado", f"R$ {nfe_xml.formatar('vICMS', tot.get('vICMS', '0.00'))} / "
+                                  f"R$ {nfe_xml.formatar('vICMSDeson', tot.get('vICMSDeson', '0.00'))}"),
+            ("Frete", nfe_xml.formatar("modFrete", a.get("transp", {}).get("modFrete", "") if isinstance(a.get("transp"), dict) else "")),
+            ("Protocolo", f"{prot.get('nProt', '')} — {prot.get('xMotivo', '')}" if prot else ""),
+        ]
+        suave = tema.cor("suave")
+        corpo = "".join(f"<tr><td style='color:{suave}; padding-right:8px; white-space:nowrap'>{html.escape(k)}:</td>"
+                        f"<td>{html.escape(v)}</td></tr>" for k, v in linhas if v and v.strip(" —/"))
+        return f"<table cellspacing='0' cellpadding='1'>{corpo}</table>"
+
+    def _ver_nfe(self):
+        d = getattr(self, "dados_xml_atual", None)
+        if not self.nota_atual:
+            return
+        if not d:
+            QMessageBox.information(self, "NF-e", "O XML desta nota ainda não foi baixado.\n"
+                                                  "Use “Consultar XML” no painel da nota.")
+            return
+        if d.get("erro"):
+            QMessageBox.warning(self, "NF-e", d["erro"])
+            return
+        DialogoNFe(self, d, self.xml_atual).exec()
+
+    def _consultar_xml_nota(self):
+        """Consulta por nota: envia só a chave desta nota (lote de 1)."""
+        emp = self._empresa_sel()
+        chave = st.so_digitos((self.nota_atual or {}).get("detalhe", {}).get("Nº Chave de Acesso"))
+        if emp and len(chave) == 44:
+            nf = (self.nota_atual or {}).get("grid", {}).get("Nº Nota Fiscal", "")
+            self._rodar_xml(emp, [chave], f"nota {nf}".strip())
+
+    def _consultar_xml_lote(self):
+        """Consulta em lote: todas as notas da empresa ainda sem XML, 20 chaves por envio."""
+        emp = self._empresa_sel()
+        if not emp:
+            return
+        chaves = st.chaves_sem_xml(emp, self.dados_emp)
+        if not chaves:
+            QMessageBox.information(self, "XML", "Todas as notas desta empresa já têm o XML na pasta.")
+            return
+        lotes = (len(chaves) + 19) // 20
+        if QMessageBox.question(self, "Consultar XML em lote",
+                                f"Consultar o XML de {len(chaves)} nota(s) no consultadanfe.com "
+                                f"({lotes} lote(s) de até 20 chaves)?") != QMessageBox.Yes:
+            return
+        self._rodar_xml(emp, chaves, f"lote de {len(chaves)} nota(s)")
+
+    def _rodar_xml(self, emp, chaves, descricao):
+        if self.thread:
+            return
+        self._msg_fim = f"XML: consulta concluída ({descricao})."
+        self._iniciar_worker(WorkerXML(emp, chaves, self.chk_oculto.isChecked(), descricao))
+        self.statusBar().showMessage(f"Consultando XML — {descricao}…")
 
     def _abrir_xml(self):
         if self.xml_atual and self.xml_atual.is_file():
@@ -924,7 +1218,8 @@ class Janela(QMainWindow):
 
     # ----------------------------------------------------------- robô
     def _ocupado(self, on):
-        for b in (self.bt_atualizar, self.bt_todas, self.bt_abrir, self.combo):
+        for b in (self.bt_atualizar, self.bt_todas, self.bt_abrir, self.combo, self.bt_xml_lote,
+                  self.bt_consultar_xml):
             b.setEnabled(not on)
         self.bt_cancelar.setVisible(on)
         self.barra_prog.setVisible(on)
@@ -936,9 +1231,13 @@ class Janela(QMainWindow):
         if not empresas or self.thread:
             return
         self.t_log.clear()
+        self._msg_fim = "Atualização concluída."
+        self._iniciar_worker(Worker(empresas, self.chk_oculto.isChecked()))
+
+    def _iniciar_worker(self, worker):
         self.erros = []
         self.thread = QThread()
-        self.worker = Worker(empresas, self.chk_oculto.isChecked())
+        self.worker = worker
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.rodar)
         self.worker.log.connect(self._log)
@@ -977,7 +1276,7 @@ class Janela(QMainWindow):
             self.abas.setCurrentIndex(3)
             QMessageBox.warning(self, "Atualização com erros", "\n".join(self.erros))
         else:
-            self.statusBar().showMessage("Atualização concluída.", 5000)
+            self.statusBar().showMessage(getattr(self, "_msg_fim", "Atualização concluída."), 5000)
 
     def _abrir_simnac(self):
         emp = self._empresa_sel()
