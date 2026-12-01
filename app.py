@@ -7,6 +7,7 @@ Abas:
   • Painel da empresa — indicadores, notas com prioridade por prazo de vistoria, conferência do XML, detalhe e ações
   • Visão geral      — todas as empresas lado a lado
   • Empresas         — cadastro (Inscricoes_Suframa.json)
+  • Materiais        — cadastro de materiais: identifica os itens do XML e define a finalidade (materiais.py)
   • Regras           — regras de conferência do XML e mapa dos incentivos fiscais (editáveis; regras.py/tela_regras.py)
   • Log              — o que o robô fez na última atualização
 """
@@ -33,9 +34,11 @@ from PySide6.QtWidgets import (
 )
 
 import ajuda
+import materiais
 import nfe_xml
 import regras
 import storage as st
+import tela_materiais
 import tela_regras
 import tema
 import tutorial
@@ -506,9 +509,10 @@ class Cartao(QFrame):
 
 # ================================================================ janela
 class Janela(QMainWindow):
-    COLS = ["Prioridade", "Dias p/ vistoria", "Conferência XML", "Data limite", "Nº NF", "Remetente", "UF",
-            "Valor (R$)", "Emissão", "PIN", "Transporte", "Situação no portal", "Status interno", "Responsável"]
-    COL_CONF, COL_REMETENTE, COL_TRANSPORTE = 2, 5, 10
+    COLS = ["Prioridade", "Dias p/ vistoria", "Conferência XML", "Material", "Data limite", "Nº NF", "Remetente",
+            "UF", "Valor (R$)", "Emissão", "PIN", "Transporte", "Situação no portal", "Status interno", "Responsável"]
+    COL_CONF, COL_MATERIAL, COL_REMETENTE, COL_TRANSPORTE = 2, 3, 6, 11
+    SEM_MATERIAL = "Sem material cadastrado"
     FILTROS_CONF = {"Nota errada": {"erro"}, "Com alerta": {"alerta"}, "OK": {"ok"},
                     "Sem XML": {"sem_xml", "sem_chave", "xml_erro"}}
 
@@ -539,6 +543,9 @@ class Janela(QMainWindow):
         self.abas.addTab(self._aba_painel(), "Painel da empresa")
         self.abas.addTab(self._aba_geral(), "Visão geral")
         self.abas.addTab(self._aba_empresas(), "Empresas")
+        self.aba_materiais = tela_materiais.AbaMateriais(self._itens_empresa)
+        self.aba_materiais.salvo.connect(self._materiais_alterados)
+        self.abas.addTab(self.aba_materiais, "Materiais")
         self.aba_regras = tela_regras.AbaRegras()
         self.aba_regras.salvo.connect(self._regras_alteradas)
         self.abas.addTab(self.aba_regras, "Regras")
@@ -612,7 +619,7 @@ class Janela(QMainWindow):
             QTimer.singleShot(150, lambda: self.iniciar_tutorial(dlg.tutorial_id))
 
     def iniciar_tutorial(self, tutorial_id="resumo"):
-        """Abre o resumo ou um tutorial independente de atividade."""
+        """Abre um tutorial guiado. tutorial_id: "resumo", "completo", "topico:<id>" ou "sub:<id>:<n>"."""
         if self.thread:
             QMessageBox.information(self, "Tutorial", "Aguarde a atualização em andamento terminar.")
             return
@@ -623,13 +630,30 @@ class Janela(QMainWindow):
         def fim():
             self._tutorial = None
             self.abas.setCurrentIndex(aba_antes if aba_antes != self.abas.indexOf(self.w_log) else 0)
-        if tutorial_id == "resumo":
-            passos = tutorial.passos_resumo(self)
+        nome, seguinte = "", None
+        partes = str(tutorial_id).split(":")
+        if partes[0] == "completo":
+            passos = tutorial.passos_completo(self)
+        elif partes[0] == "topico" and len(partes) == 2:
+            passos = tutorial.passos_topico(self, partes[1])
+            nome = tutorial.titulo_topico(partes[1])
+            prox = tutorial.proximo_topico(partes[1])
+            if prox:
+                seguinte = (tutorial.titulo_topico(prox), lambda: self.iniciar_tutorial(f"topico:{prox}"))
+        elif partes[0] == "sub" and len(partes) == 3:
+            passos = tutorial.passos_subtopico(self, partes[1], int(partes[2]))
+            nome = tutorial.titulo_topico(partes[1])
+            subs = next((e[4] for e in tutorial.ESTRUTURA if e[0] == partes[1]), [])
+            n = int(partes[2])
+            if n < len(subs):
+                nome += f" › {subs[n]}"
+            if n + 1 < len(subs):
+                seguinte = (subs[n + 1], lambda: self.iniciar_tutorial(f"sub:{partes[1]}:{n + 1}"))
         else:
-            indice = int(tutorial_id.split(":", 1)[1])
-            itens = tutorial.tutoriais_individuais(self)
-            passos = itens[indice][1]
-        self._tutorial = tutorial.Tutorial(self, passos, ao_terminar=fim)
+            passos = tutorial.passos_resumo(self)
+        if not passos:
+            return
+        self._tutorial = tutorial.Tutorial(self, passos, ao_terminar=fim, nome=nome, seguinte=seguinte)
         self._tutorial.iniciar()
 
     def boas_vindas(self):
@@ -646,7 +670,9 @@ class Janela(QMainWindow):
         caixa.setWindowTitle("Bem-vindo ao Liberação de PIN")
         caixa.setIcon(QMessageBox.Information)
         caixa.setText("<b>Bem-vindo!</b><br><br>Quer fazer um <b>tutorial guiado</b>? O app destaca, passo a passo, "
-                      "onde clicar e explica cada parte. Leva cerca de 2 minutos e nada é executado de verdade.")
+                      "onde clicar e explica cada parte. O resumo leva cerca de 2 minutos e nada é executado de "
+                      "verdade.<br><br>Depois, pela <b>❓ Ajuda</b> (F1), você faz o tutorial por tópico: painel, "
+                      "conferência do XML, materiais, regras…")
         b_tut = caixa.addButton("▶ Fazer o tutorial", QMessageBox.AcceptRole)
         b_ajuda = caixa.addButton("Ver a ajuda", QMessageBox.ActionRole)
         caixa.addButton("Agora não", QMessageBox.RejectRole)
@@ -697,6 +723,8 @@ class Janela(QMainWindow):
         self.a_hist.setStyleSheet(f"color:{tema.cor('suave')};font-size:8.5pt")
         self.cf_info.setStyleSheet(f"color:{tema.cor('suave')};")
         self.aba_regras.aplicar_tema()
+        self.aba_materiais.aplicar_tema()
+        self.m_info.setStyleSheet(f"color:{tema.cor('suave')};")
         self._preencher_tabela()
         self._preencher_geral()
 
@@ -725,12 +753,15 @@ class Janela(QMainWindow):
         self.f_status = lista_suspensa(["Todos os status"] + st.STATUS_INTERNOS)
         self.f_conf = lista_suspensa(["Todas as conferências"] + list(self.FILTROS_CONF))
         self.f_conf.setToolTip("Resultado da conferência do XML pelas regras (aba Regras)")
+        self.f_mat = lista_suspensa()
+        self.f_mat.setToolTip("Notas com o material escolhido (aba Materiais)")
+        self._atualizar_filtro_materiais()
         self.f_fora = QCheckBox("Mostrar notas que saíram do portal")
-        for x in (self.f_busca, self.f_prior, self.f_status, self.f_conf, self.f_fora):
+        for x in (self.f_busca, self.f_prior, self.f_status, self.f_conf, self.f_mat, self.f_fora):
             (x.textChanged if isinstance(x, QLineEdit) else
              x.toggled if isinstance(x, QCheckBox) else x.currentIndexChanged).connect(self._preencher_tabela)
         filtros.addWidget(self.f_busca, 2); filtros.addWidget(self.f_prior); filtros.addWidget(self.f_status)
-        filtros.addWidget(self.f_conf); filtros.addWidget(self.f_fora)
+        filtros.addWidget(self.f_conf); filtros.addWidget(self.f_mat); filtros.addWidget(self.f_fora)
         self.bt_xml_lote = QPushButton("⬇ XML pendentes")
         self.bt_xml_lote.setToolTip("Consulta no consultadanfe.com (Envio em Lote, 20 chaves por vez) o XML das notas\n"
                                     "da empresa que ainda não têm XML, e importa todos os campos.")
@@ -788,13 +819,37 @@ class Janela(QMainWindow):
         lay.addWidget(g)
         self.grupo_acao = g
 
+        # ---- materiais da nota (cadastro de materiais → finalidade de cada item)
+        gm = QGroupBox("Materiais da nota (finalidade de cada item)"); vm = QVBoxLayout(gm); self.grupo_mat = gm
+        self.m_tab = QTableWidget(0, 6)
+        self.m_tab.setHorizontalHeaderLabels(["Item", "Descrição", "NCM", "Valor unit.", "Material", "Finalidade"])
+        self.m_tab.verticalHeader().setVisible(False)
+        self.m_tab.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.m_tab.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.m_tab.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.m_tab.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.m_tab.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.m_tab.setMinimumHeight(110); self.m_tab.setMaximumHeight(190)
+        self.m_tab.cellDoubleClicked.connect(lambda *_: self._cadastrar_material_item())
+        self.m_info = QLabel(""); self.m_info.setWordWrap(True)
+        self.m_info.setStyleSheet(f"color:{tema.cor('suave')};")
+        self.bt_mat_item = QPushButton("Cadastrar material do item selecionado")
+        self.bt_mat_item.setToolTip("Abre um material novo com o NCM, o código e a descrição do item.\n"
+                                    "Ao salvar, a finalidade passa a valer para este e para os próximos itens iguais.")
+        self.bt_mat_item.clicked.connect(self._cadastrar_material_item)
+        hm = QHBoxLayout(); hm.addWidget(self.bt_mat_item); hm.addStretch()
+        vm.addWidget(self.m_tab); vm.addWidget(self.m_info); vm.addLayout(hm)
+        lay.addWidget(gm)
+
         # ---- conferência do XML (regras + mapa dos incentivos)
         gc = QGroupBox("Conferência do XML (regras e mapa dos incentivos)"); vc = QVBoxLayout(gc); self.grupo_conf = gc
         self.cf_estado = QLabel(""); self.cf_estado.setWordWrap(True)
         hf = QHBoxLayout(); hf.setSpacing(6)
         hf.addWidget(QLabel("Finalidade da entrada:"))
         self.cf_finalidade = lista_suspensa()
-        self.cf_finalidade.setToolTip("Finalidade desta nota no mapa dos incentivos. “Da empresa” usa a do cadastro.")
+        self.cf_finalidade.setToolTip("Finalidade desta nota no mapa dos incentivos.\n“Automática” usa o material de "
+                                      "cada item e, sem material, a finalidade da empresa.\nEscolher uma finalidade "
+                                      "aqui vale para todos os itens desta nota.")
         self.cf_finalidade.currentIndexChanged.connect(self._finalidade_nota_mudou)
         hf.addWidget(self.cf_finalidade, 1)
         self.cf_info = QLabel(""); self.cf_info.setWordWrap(True)
@@ -972,6 +1027,7 @@ class Janela(QMainWindow):
         prior_sel = next((k for k, v in CORES.items() if v[2] == prior_txt), None)
         status_sel = self.f_status.currentText() if self.f_status.currentIndex() > 0 else None
         conf_sel = self.FILTROS_CONF.get(self.f_conf.currentText()) if self.f_conf.currentIndex() > 0 else None
+        mat_sel = self.f_mat.currentText() if self.f_mat.currentIndex() > 0 else None
         mostrar_fora = self.f_fora.isChecked()
 
         pend = len(st.chaves_sem_xml(emp_sel, self.dados_emp)) if emp_sel and self.dados_emp else 0
@@ -994,6 +1050,9 @@ class Janela(QMainWindow):
             cf = self.conf.get(n.get("id"), {})
             if conf_sel and cf.get("estado") not in conf_sel:
                 continue
+            if mat_sel and not ((mat_sel == self.SEM_MATERIAL and cf.get("sem_material")) or
+                                mat_sel in cf.get("materiais", [])):
+                continue
             g, d = n.get("grid", {}), n.get("detalhe", {})
             if busca:
                 alvo = " ".join([*g.values(), d.get("Nº Chave de Acesso", ""), st.so_digitos(g.get("CNPJ do remetente"))]).lower()
@@ -1006,6 +1065,7 @@ class Janela(QMainWindow):
                 Item(rotulo, ORDEM_PRIOR[p]),
                 Item("" if dias is None else dias, 99999 if dias is None else dias, Qt.AlignCenter),
                 Item(regras.rotulo_estado(cf), regras.ordem_estado(cf)),
+                Item(regras.rotulo_materiais(cf)),
                 Item(g.get("Data Limite da Vistoria", ""), chave_data(g.get("Data Limite da Vistoria")), Qt.AlignCenter),
                 Item(g.get("Nº Nota Fiscal", ""), int(st.so_digitos(g.get("Nº Nota Fiscal")) or 0)),
                 Item(g.get("Razão Social", "")),
@@ -1026,6 +1086,11 @@ class Janela(QMainWindow):
                     it.setForeground(QColor(tema.cor("laranja")))
                 if c == self.COL_CONF:
                     self._colorir_conf(it, cf)
+                if c == self.COL_MATERIAL and "itens_info" in cf:
+                    cor = tema.cor("laranja") if not cf.get("materiais") else tema.cor("texto")
+                    it.setForeground(QColor(cor))
+                    it.setToolTip("\n".join(f"Item {i['n']}: {i['xProd'][:40]} → {i['material'] or 'sem material'}"
+                                            f" · {i['finalidade']}" for i in cf["itens_info"][:15]))
                 if p == "fora":
                     f = it.font(); f.setItalic(True); it.setFont(f)
                 self.tabela.setItem(r, c, it)
@@ -1040,6 +1105,8 @@ class Janela(QMainWindow):
                 break
         if self.nota_atual is None:
             self._mostrar_detalhe(None)
+        if self.abas.currentWidget() is self.aba_materiais:
+            self.aba_materiais.atualizar_itens()
 
     def _cor_conf(self, estado):
         return {"erro": tema.cor("erro"), "alerta": tema.cor("laranja"), "xml_erro": tema.cor("laranja"),
@@ -1060,7 +1127,8 @@ class Janela(QMainWindow):
         self._mostrar_detalhe(nota)
 
     def _habilitar_detalhe(self, on):
-        for w in (self.a_status, self.a_resp, self.a_obs, self.a_salvar, self.bt_copiar, self.cf_finalidade):
+        for w in (self.a_status, self.a_resp, self.a_obs, self.a_salvar, self.bt_copiar, self.cf_finalidade,
+                  self.bt_mat_item):
             w.setEnabled(on)
         if not on:
             self.bt_nota_errada.setEnabled(False); self.bt_carta.setEnabled(False)
@@ -1074,6 +1142,7 @@ class Janela(QMainWindow):
         self.d_itens.clear(); self.d_itens.setRowCount(0); self.d_itens.setColumnCount(0)
         self.d_info.clear()
         self._atualizar_xml(nota)
+        self._mostrar_materiais(nota)
         self._mostrar_conferencia(nota)
         if not nota:
             self.d_titulo.setText("Selecione uma nota"); self.d_badge.setText(""); self.a_hist.setText("")
@@ -1221,7 +1290,8 @@ class Janela(QMainWindow):
             return
         dados = regras.carregar()
         fin_emp, fonte = regras.finalidade_efetiva(emp, "", {}, dados)
-        self.cf_finalidade.addItem(f"Da empresa ({fin_emp}{', padrão das regras' if fonte == 'padrão' else ''})", "")
+        self.cf_finalidade.addItem(f"Automática (material do item; sem material: {fin_emp}"
+                                   f"{' — padrão das regras' if fonte == 'padrão' else ' — da empresa'})", "")
         for f in regras.FINALIDADES:
             self.cf_finalidade.addItem(f, f)
         propria = st.carregar_acompanhamento().get(nota.get("id"), {}).get("finalidade", "")
@@ -1310,6 +1380,84 @@ class Janela(QMainWindow):
         b_f = QPushButton("Fechar"); b_f.clicked.connect(dlg.accept)
         h.addStretch(); h.addWidget(b_cp); h.addWidget(b_f); v.addLayout(h)
         dlg.exec()
+
+    # ----------------------------------------------------------- materiais
+    def _itens_empresa(self) -> list[dict]:
+        """Itens dos XML da empresa escolhida (alimenta a aba Materiais)."""
+        itens = []
+        for n in self._notas():
+            cf = self.conf.get(n.get("id"), {})
+            for i in cf.get("itens_info", []):
+                itens.append({**i, "nf": n.get("grid", {}).get("Nº Nota Fiscal", "")})
+        return itens
+
+    def _atualizar_filtro_materiais(self):
+        atual = self.f_mat.currentText()
+        self.f_mat.blockSignals(True)
+        self.f_mat.clear()
+        self.f_mat.addItems(["Todos os materiais", self.SEM_MATERIAL] +
+                            [m["nome"] for m in materiais.carregar() if m.get("ativo", True)])
+        i = self.f_mat.findText(atual)
+        self.f_mat.setCurrentIndex(i if i >= 0 else 0)
+        self.f_mat.blockSignals(False)
+
+    def _mostrar_materiais(self, nota):
+        cf = self.conf.get(nota.get("id"), {}) if nota else {}
+        itens = cf.get("itens_info", [])
+        self.m_tab.setRowCount(0)
+        fontes = {"material": "pelo material", "nota": "escolhida na nota", "empresa": "da empresa",
+                  "padrão": "padrão das regras"}
+        for i in itens:
+            r = self.m_tab.rowCount(); self.m_tab.insertRow(r)
+            v = materiais.numero(i.get("vUnCom"))
+            mt = Item(i["material"] or "Não cadastrado")
+            mt.setForeground(QColor(tema.cor("destaque") if i["material"] else tema.cor("laranja")))
+            fin = Item(i["finalidade"])
+            fin.setToolTip(f"Finalidade {fontes.get(i['fonte'], '')}" +
+                           (f" — {i['motivo_material']}" if i.get("motivo_material") else ""))
+            if i["fonte"] == "material":
+                f = fin.font(); f.setBold(True); fin.setFont(f)
+            desc = Item(i["xProd"]); desc.setToolTip(f"{i['xProd']}\nCódigo: {i['cProd']}")
+            celulas = [Item(i["n"], alinhar=Qt.AlignCenter), desc, Item(i["NCM"]),
+                       Item(materiais.moeda(v), alinhar=Qt.AlignRight), mt, fin]
+            for c, it in enumerate(celulas):
+                self.m_tab.setItem(r, c, it)
+            self.m_tab.item(r, 0).setData(Qt.UserRole, i)
+        if itens:
+            self.m_tab.selectRow(next((r for r, i in enumerate(itens) if not i["material"]), 0))
+        if not nota:
+            self.m_info.setText("")
+        elif not itens:
+            self.m_info.setText("Os materiais aparecem quando a nota tem XML.")
+        else:
+            sem = cf.get("sem_material", 0)
+            self.m_info.setText((f"{sem} item(ns) sem material: a finalidade vem da empresa. " if sem else
+                                 "Todos os itens têm material cadastrado. ") +
+                                "Duplo clique num item (ou o botão) cadastra o material.")
+        self.bt_mat_item.setEnabled(bool(itens))
+        altura = self.m_tab.horizontalHeader().height() + 4 + sum(self.m_tab.rowHeight(r) for r in range(min(len(itens), 5)))
+        self.m_tab.setFixedHeight(max(110, min(190, altura + 2)))
+
+    def _cadastrar_material_item(self):
+        r = self.m_tab.currentRow()
+        if r < 0:
+            QMessageBox.information(self, "Materiais", "Selecione um item da nota.")
+            return
+        item = self.m_tab.item(r, 0).data(Qt.UserRole)
+        if item.get("material"):
+            if QMessageBox.question(self, "Materiais", f"Este item já é “{item['material']}”. Cadastrar outro material "
+                                    "para ele (o primeiro da lista na aba Materiais é o que vale)?") != QMessageBox.Yes:
+                return
+        if self.aba_materiais.cadastrar_do_item(item, self):
+            self.statusBar().showMessage("Material cadastrado — conferência refeita.", 5000)
+
+    def _materiais_alterados(self):
+        regras.limpar_cache()
+        self._atualizar_filtro_materiais()
+        self._preencher_tabela()
+        self._preencher_geral()
+        self.aba_materiais.atualizar_itens()
+        self.statusBar().showMessage("Materiais salvos — finalidade dos itens e conferência refeitas.", 5000)
 
     def _regras_alteradas(self):
         regras.limpar_cache()
@@ -1595,12 +1743,17 @@ class Janela(QMainWindow):
               'Indicação do Valor do ICMS Desonerado pelo Motivo "7-Suframa"',
               "Informações Complementares de Interesse do Contribuinte"]
         cab = ["Prioridade", "Dias p/ vistoria"] + cg + cd + ["No portal", "Status interno", "Responsável", "Observação",
-                                                          "Conferência XML", "Finalidade", "Ocorrências", "Ação sugerida"]
+                                                          "Conferência XML", "Finalidade", "Materiais", "Ocorrências",
+                                                          "Ação sugerida"]
         ws.append(cab)
         conf = regras.conferir_empresa(emp, self._notas(), acomp)
         ws_c = wb.create_sheet("Conferência")
         ws_c.append(["Nº Nota Fiscal", "PIN", "Chave de acesso", "Remetente", "Dias p/ vistoria", "Resultado", "Regra",
                      "Nível", "Itens", "Detalhe", "Ação sugerida", "Base / observação"])
+        ws_m = wb.create_sheet("Materiais")
+        ws_m.append(["Nº Nota Fiscal", "PIN", "Chave de acesso", "Remetente", "Item", "Código", "Descrição", "NCM",
+                     "Quantidade", "Valor unitário", "Valor total", "Material", "Finalidade", "Origem da finalidade",
+                     "Regra de valor"])
         fills = {k: PatternFill("solid", fgColor=v[1].lstrip("#")) for k, v in CORES.items()}
         ws_i = wb.create_sheet("Itens")
         cab_i = None
@@ -1613,7 +1766,13 @@ class Janela(QMainWindow):
             linha = [CORES[p][2], st.dias_restantes(n)] + [g.get(c, "") for c in cg] + [d.get(c, "") for c in cd] + \
                     ["Sim" if n.get("presente_no_portal", True) else "Não", a.get("status", "Pendente"),
                      a.get("responsavel", ""), a.get("observacao", ""),
-                     regras.rotulo_estado(cf), cf.get("finalidade", ""), regras.resumo_ocorrencias(cf), "\n".join(acoes)]
+                     regras.rotulo_estado(cf), cf.get("finalidade", ""), regras.rotulo_materiais(cf),
+                     regras.resumo_ocorrencias(cf), "\n".join(acoes)]
+            for i in cf.get("itens_info", []):
+                ws_m.append([g.get("Nº Nota Fiscal"), g.get("PIN"), st.so_digitos(d.get("Nº Chave de Acesso")),
+                             g.get("Razão Social"), i["n"], i["cProd"], i["xProd"], i["NCM"], materiais.numero(i["qCom"]),
+                             materiais.numero(i["vUnCom"]), materiais.numero(i["vProd"]), i["material"] or "Não cadastrado",
+                             i["finalidade"], i["fonte"], i.get("motivo_material", "")])
             for o in cf.get("ocorrencias", []):
                 for det in o["detalhes"]:
                     ws_c.append([g.get("Nº Nota Fiscal"), g.get("PIN"), st.so_digitos(d.get("Nº Chave de Acesso")),
@@ -1656,7 +1815,10 @@ class Janela(QMainWindow):
             preenchimento = vermelho if linha_c[5].value == regras.RESULTADOS["erro"] else amarelo
             for cel in linha_c:
                 cel.fill = preenchimento
-        for sh in (ws, ws_i, ws_x, ws_c):
+        for col in ("J", "K"):
+            for cel in ws_m[col][1:]:
+                cel.number_format = "#,##0.00"
+        for sh in (ws, ws_i, ws_x, ws_c, ws_m):
             for cel in sh[1]:
                 cel.font = Font(bold=True, color="FFFFFF"); cel.fill = PatternFill("solid", fgColor=VERDE.lstrip("#"))
             for i, col in enumerate(sh.columns, 1):
@@ -1669,14 +1831,16 @@ class Janela(QMainWindow):
         self.statusBar().showMessage(f"Excel salvo: {caminho}", 6000)
 
     def closeEvent(self, ev):
-        if self.aba_regras.tem_alteracoes():
+        for aba, nome in ((self.aba_materiais, "Materiais"), (self.aba_regras, "Regras")):
+            if not aba.tem_alteracoes():
+                continue
             caixa = QMessageBox(self); caixa.setWindowTitle("Sair"); caixa.setIcon(QMessageBox.Question)
-            caixa.setText("Há alterações não salvas na aba Regras. Salvar antes de sair?")
+            caixa.setText(f"Há alterações não salvas na aba {nome}. Salvar antes de sair?")
             b_salvar = caixa.addButton("Salvar", QMessageBox.AcceptRole)
             caixa.addButton("Sair sem salvar", QMessageBox.DestructiveRole)
             b_cancelar = caixa.addButton("Cancelar", QMessageBox.RejectRole)
             caixa.exec()
-            if caixa.clickedButton() is b_cancelar or (caixa.clickedButton() is b_salvar and not self.aba_regras.salvar()):
+            if caixa.clickedButton() is b_cancelar or (caixa.clickedButton() is b_salvar and not aba.salvar()):
                 ev.ignore(); return
         if self.thread:
             if QMessageBox.question(self, "Sair", "Há uma atualização em andamento. Cancelar e sair?") != QMessageBox.Yes:

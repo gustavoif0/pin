@@ -10,6 +10,7 @@ Tudo o que a conferência usa fica em dados/regras.json e é editável na aba "R
   • municipios     -> municípios da ZFM e das ALCs (os demais das UFs da Amazônia Ocidental = AOC)
   • ncm_restricao  -> produtos sem incentivo ou a verificar (nota 7 do mapa)
   • config         -> finalidade padrão, origens estrangeiras, UFs da AOC, ICMS só interestadual
+A finalidade de cada item vem, nesta ordem: escolhida na nota > material (materiais.py) > empresa > padrão.
 Se o arquivo não existir, valem os padrões abaixo (tirados do mapa da SUFRAMA, versão 28/09).
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
+import materiais as mat
 import nfe_xml
 import storage as st
 
@@ -113,6 +115,11 @@ CAMPOS = {
     "item.nItem": ("item", "Nº do item", []),
     "item.cProd": ("item", "Código do produto", []),
     "item.xProd": ("item", "Descrição do produto", []),
+    "item.material": ("item", "Material (cadastro de materiais)", []),
+    "item.finalidade": ("item", "Finalidade do item (mapa)", FINALIDADES),
+    "item.qCom": ("item", "Quantidade", []),
+    "item.vUnCom": ("item", "Valor unitário", []),
+    "item.vProd": ("item", "Valor total do item", []),
     "item.NCM": ("item", "NCM", []),
     "item.CEST": ("item", "CEST", []),
     "item.CFOP": ("item", "CFOP", ["6101", "6102", "6109", "6110"]),
@@ -286,6 +293,10 @@ def _regras_padrao() -> list[dict]:
           [_c("nota.localidade", "igual", FORA_AREA)],
           "Conferir o endereço do destinatário: o município não está na ZFM, ALC ou Amazônia Ocidental.",
           "Mapa, notas 1, 2, 4 e 10."),
+        {**r("material_nao_cadastrado", "Material não cadastrado", "item", "alerta",
+             [_c("item.material", "vazio")],
+             "Cadastrar o material na aba Materiais (ou pelo detalhe da nota) para definir a finalidade do item.",
+             "Cadastro de materiais."), "ativa": False},
     ]
 
 
@@ -597,9 +608,20 @@ def campos_itens(dx: dict, cn: dict, dados: dict) -> list[dict]:
         loc = localidade(_txt(ed.get("cMun")), _txt(ed.get("xMun")), cn["nota.dest_uf"], origem, dados)
         ncm = _txt(g(det, "prod/NCM"))
         xped = _txt(g(det, "prod/xPed"))
+        xprod, cprod = _txt(g(det, "prod/xProd")), _txt(g(det, "prod/cProd"))
+        v_unit, v_total = _txt(g(det, "prod/vUnCom")), _txt(g(det, "prod/vProd"))
 
-        motivos = [f"{loc} · {origem} · {cn['nota.finalidade']}"]
-        lm = linha_mapa(loc, origem, cn["nota.finalidade"], dados) if loc != FORA_AREA else None
+        # finalidade do item: escolhida na nota > material > empresa/padrão
+        cls = mat.classificar(ncm, xprod, cprod, v_unit, v_total)
+        if cn.get("_fonte_finalidade") == "nota":
+            fin, fonte_fin = cn["nota.finalidade"], "nota"
+        elif cls:
+            fin, fonte_fin = cls["finalidade"], "material"
+        else:
+            fin, fonte_fin = cn["nota.finalidade"], cn.get("_fonte_finalidade", "empresa")
+
+        motivos = [f"{loc} · {origem} · {fin}"]
+        lm = linha_mapa(loc, origem, fin, dados) if loc != FORA_AREA else None
         isento_icms, isento_ipi = bool(lm and lm.get("icms")), bool(lm and lm.get("ipi"))
         pc = (lm.get("pis_cofins") or "Não") if lm else "Não"
         restr = restricao_ncm(ncm, dados)
@@ -617,8 +639,16 @@ def campos_itens(dx: dict, cn: dict, dados: dict) -> list[dict]:
 
         saida.append({
             "item.nItem": _txt(det.get("@nItem")) or _txt(det.get("nItem")) or str(i),
-            "item.cProd": _txt(g(det, "prod/cProd")),
-            "item.xProd": _txt(g(det, "prod/xProd")),
+            "item.cProd": cprod,
+            "item.xProd": xprod,
+            "item.material": cls["material"] if cls else "",
+            "item.finalidade": fin,
+            "item.qCom": _txt(g(det, "prod/qCom")),
+            "item.vUnCom": v_unit,
+            "item.vProd": v_total,
+            "_fonte_finalidade": fonte_fin,
+            "_motivo_material": cls["motivo"] if cls else "",
+            "_uCom": _txt(g(det, "prod/uCom")),
             "item.NCM": ncm,
             "item.CEST": _txt(g(det, "prod/CEST")),
             "item.CFOP": _txt(g(det, "prod/CFOP")),
@@ -669,7 +699,10 @@ def _detalhe(grupo: list[dict], ctx: dict) -> str:
             continue
         vistos.add(cid)
         partes.append(f"{rotulo_campo(cid)}: {_valor_exibir(cid, ctx.get(cid, ''))}")
-    if any(str(c.get("campo", "")).startswith(("item.mapa_", "item.localidade", "item.ncm_")) for c in grupo):
+    if any(str(c.get("campo", "")).startswith(("item.mapa_", "item.localidade", "item.ncm_", "item.finalidade"))
+           for c in grupo):
+        if ctx.get("item.material"):
+            partes.append(f"material: {ctx['item.material']}")
         partes.append(f"enquadramento: {ctx.get('_enquadramento', '')}")
     return "; ".join(partes)
 
@@ -686,10 +719,13 @@ def finalidade_efetiva(empresa: dict, nid: str, acomp: dict, dados: dict) -> tup
     return (f if f in FINALIDADES else FINALIDADES[0]), "padrão"
 
 
-def conferir_xml(dx: dict, nota: dict, empresa: dict, finalidade: str, dados: dict | None = None) -> dict:
-    """Aplica as regras ativas aos campos do XML. Devolve estado + ocorrências."""
+def conferir_xml(dx: dict, nota: dict, empresa: dict, finalidade: str, dados: dict | None = None,
+                 fonte: str = "empresa") -> dict:
+    """Aplica as regras ativas aos campos do XML. Devolve estado + ocorrências + itens com material/finalidade.
+    fonte: de onde veio a finalidade da nota ("nota" = escolhida manualmente; vale para todos os itens)."""
     dados = dados or carregar()
     cn = campos_nota(dx, nota, empresa, finalidade, dados)
+    cn["_fonte_finalidade"] = fonte
     itens = campos_itens(dx, cn, dados)
     ocorrencias = []
     for r in dados["regras"]:
@@ -719,10 +755,17 @@ def conferir_xml(dx: dict, nota: dict, empresa: dict, finalidade: str, dados: di
         estado = "alerta"
     else:
         estado = "ok"
+    itens_info = [{"n": it["item.nItem"], "cProd": it["item.cProd"], "xProd": it["item.xProd"], "NCM": it["item.NCM"],
+                   "qCom": it["item.qCom"], "uCom": it["_uCom"], "vUnCom": it["item.vUnCom"], "vProd": it["item.vProd"],
+                   "material": it["item.material"], "finalidade": it["item.finalidade"],
+                   "fonte": it["_fonte_finalidade"], "motivo_material": it["_motivo_material"]} for it in itens]
     return {"estado": estado, "ocorrencias": ocorrencias, "finalidade": finalidade,
             "localidade": cn["nota.localidade"], "interestadual": cn["nota.interestadual"],
             "isuf": cn["nota.dest_isuf"], "itens": len(itens),
-            "enquadramento": sorted({it["_enquadramento"].split(";")[0] for it in itens})}
+            "enquadramento": sorted({it["_enquadramento"].split(";")[0] for it in itens}, key=lambda t: t),
+            "itens_info": itens_info,
+            "materiais": list(dict.fromkeys(i["material"] for i in itens_info if i["material"])),
+            "sem_material": sum(not i["material"] for i in itens_info)}
 
 
 _cache_conf: dict = {}
@@ -750,7 +793,8 @@ def conferir_nota(empresa: dict, nota: dict, acomp: dict | None = None, registro
     except OSError:
         return {**base, "estado": "sem_xml"}
     deson7 = (nota.get("detalhe", {}) or {}).get('Indicação do Valor do ICMS Desonerado pelo Motivo "7-Suframa"', "")
-    assinatura = (str(caminho), mtime, versao(), fin, st.so_digitos(empresa.get("Inscricao Suframa")), deson7)
+    assinatura = (str(caminho), mtime, versao(), mat.versao(), fin, fonte,
+                  st.so_digitos(empresa.get("Inscricao Suframa")), deson7)
     chave_cache = (st.chave_empresa(empresa), chave)
     em_cache = _cache_conf.get(chave_cache)
     if em_cache and em_cache[0] == assinatura:
@@ -761,7 +805,7 @@ def conferir_nota(empresa: dict, nota: dict, acomp: dict | None = None, registro
     elif dx.get("erro"):
         res = {**base, "estado": "xml_erro", "erro": dx["erro"]}
     else:
-        res = {**base, **conferir_xml(dx, nota, empresa, fin, dados), "fonte_finalidade": fonte}
+        res = {**base, **conferir_xml(dx, nota, empresa, fin, dados, fonte), "fonte_finalidade": fonte}
     _cache_conf[chave_cache] = (assinatura, res)
     return res
 
@@ -773,6 +817,23 @@ def conferir_empresa(empresa: dict, notas: list[dict], acomp: dict | None = None
     acomp = st.carregar_acompanhamento() if acomp is None else acomp
     registro = st.carregar_registro_xml(empresa)
     return {(n.get("id") or st.id_nota(n)): conferir_nota(empresa, n, acomp, registro) for n in notas}
+
+
+def rotulo_materiais(conf: dict | None) -> str:
+    """Texto curto da coluna "Material" do painel."""
+    if not conf or "itens_info" not in conf:
+        return ""
+    itens = conf["itens_info"]
+    nomes = conf.get("materiais", [])
+    if not nomes:
+        return "Não cadastrado"
+    fins = list(dict.fromkeys(i["finalidade"] for i in itens if i["material"]))
+    txt = nomes[0] if len(nomes) == 1 else f"{nomes[0]} +{len(nomes) - 1}"
+    if len(fins) == 1:
+        txt += f" · {fins[0]}"
+    if conf.get("sem_material"):
+        txt += f" (+{conf['sem_material']} sem cadastro)"
+    return txt
 
 
 def rotulo_estado(conf: dict | None) -> str:

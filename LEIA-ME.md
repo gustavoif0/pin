@@ -28,6 +28,7 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 | `dados/empresas/<inscrição>/XML/<chave>.json` | Todos os campos importados do XML (`nfe_xml.py`): árvore completa, resumo e itens com impostos |
 | `dados/empresas/<inscrição>/xml_downloads.json` | Data/hora do download de cada XML |
 | `dados/acompanhamento.json` | Ações da equipe por nota (status, responsável, observação, histórico) e a finalidade ajustada na nota |
+| `dados/materiais.json` | Cadastro de materiais (aba **Materiais**): como identificar o item e a finalidade. Se não existir, valem os padrões de `materiais.py` |
 | `dados/regras.json` | Regras de conferência do XML, mapa dos incentivos, municípios, NCM com restrição e configuração (aba **Regras**). Se não existir, valem os padrões de `regras.py` |
 | `config.json` | `navegador` (`edge`/`chrome`), `driver_path` (vazio = baixa automático), `headless`, `timeout_login_seg`, `baixar_xml` (`true`/`false`), `limite_xml_consulta` (padrão 200), `timeout_xml_lote_seg` (padrão 300) |
 
@@ -72,6 +73,31 @@ no cartão **Notas erradas**, no filtro **Todas as conferências** e no grupo **
   estrangeiras, UFs da AOC, ICMS só interestadual).
 - Nada é gravado até **Salvar alterações**. **Exportar… / Importar…** compartilham as regras (.json);
   **Restaurar padrão…** volta só as regras padrão (mantém as criadas pela equipe) ou tudo.
+
+## Materiais (finalidade de cada item)
+Cadastro em `materiais.py` / aba **Materiais**. Cada material identifica o item do XML por **prefixo do NCM**,
+**palavras na descrição** e/ou **código do produto** (basta um critério, ou todos) e define a **finalidade da
+entrada**, com regra de valor opcional (valor unitário ou total do item). Já vem com:
+- **Gás natural** (NCM 2711.11/2711.21 ou “GAS NATURAL”) → **Uso e consumo**;
+- **Equipamentos de tecnologia** (NCM 8471, 8473.30, 8443.31/32, 8517.13/14/62, 8528.52, 8504.40, 8523.51 ou
+  palavras como NOTEBOOK, MONITOR…) → **Uso e consumo**; **acima de R$ 1.200,00 por unidade → Ativo imobilizado**.
+
+Vale o **primeiro** material da lista que identificar o item (▲ ▼ ordenam). A finalidade de cada item segue a
+ordem: escolhida na nota › **material** › empresa › padrão das regras — e é ela que o mapa dos incentivos usa.
+
+No painel: coluna **Material**, filtro **Todos os materiais / Sem material cadastrado / <material>** e, no
+detalhe, **Materiais da nota** (cada item com material e finalidade; **Cadastrar material do item selecionado**
+abre o cadastro já com NCM, código e descrição e grava na hora). Na aba Materiais, **Itens das notas** lista os
+itens dos XML da empresa (só os sem material, se marcado) para cadastrar rápido. Excel: aba **Materiais** (um
+item por linha). Regras: campos **Material** e **Finalidade do item**; regra padrão *Material não cadastrado*
+(alerta, desativada — ative na aba Regras se quiser).
+
+## Tutorial guiado (tópicos e subtópicos)
+`tutorial.py` — `ESTRUTURA` define 7 tópicos (Primeiros passos, Painel, Conferência do XML, Materiais, Regras e
+mapa, Relatórios, Ajuda) com subtópicos; `roteiro()` monta os passos de cada um. Cada tópico abre com uma tela
+que diz o que vem nele; o balão mostra *Tópico › Subtópico*, “Passo n de N” e uma barra de progresso; no fim de
+um tópico há o botão para o próximo. Pela **Ajuda → ▶ Tutoriais guiados**: resumo rápido, tutorial completo,
+um tópico inteiro ou só um subtópico. A página **🎓 Tutoriais** da ajuda lista o índice.
 
 ## Tema claro / escuro
 - Botão **🌙 Escuro / ☀ Claro** no canto direito da linha das abas (ou **Ctrl+Shift+T**).

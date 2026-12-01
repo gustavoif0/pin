@@ -12,19 +12,26 @@ from PySide6.QtWidgets import (
 )
 
 import tema
+import tutorial
 
 _CONFIG = ("Bemol", "LiberacaoPIN")
 
-_TITULOS_TUTORIAIS = (
-    "Escolha a empresa", "Atualizar a empresa", "Atualizar todas", "Navegador oculto",
-    "Resumo da empresa", "Filtros e busca", "XML pendentes", "Lista de notas", "Ação da equipe",
-    "Conferência do XML", "XML da nota", "Abrir no SIMNAC", "Exportar Excel", "Visão geral", "Todas as empresas",
-    "Empresas", "Cadastrar empresa", "Regras", "Criar uma regra", "Log", "De volta ao painel", "Ajuda", "Tema",
-)
 
-
-def _itens_tutoriais():
-    return [(titulo, None) for titulo in _TITULOS_TUTORIAIS]
+def _pagina_tutoriais() -> str:
+    """Página da ajuda com o índice dos tutoriais (montada a partir de tutorial.ESTRUTURA)."""
+    linhas = []
+    for n, (_, icone, titulo, descricao, subs) in enumerate(tutorial.ESTRUTURA, 1):
+        itens = "".join(f"<li>{n}.{k} {sub}</li>" for k, sub in enumerate(subs, 1))
+        linhas.append(f"<h3>{n}. {icone} {titulo}</h3><p>{descricao}</p><ul>{itens}</ul>")
+    return ("<h2>Tutoriais guiados</h2>"
+            "<p>O app escurece a tela e destaca, passo a passo, onde clicar. Nada é executado de verdade "
+            "(só a troca de abas e a escolha de nota). <b>Esc</b> sai a qualquer momento.</p>"
+            "<p>Use o botão <b>▶ Tutoriais guiados</b>, aqui embaixo, para fazer:</p><ul>"
+            "<li><b>Resumo rápido</b>: as principais funções em 2 minutos;</li>"
+            "<li><b>Tutorial completo</b>: todos os tópicos, cada um com uma tela de abertura;</li>"
+            "<li><b>um tópico</b> inteiro ou <b>só um subtópico</b> (ex.: “4.2 Cadastro de materiais”).</li></ul>"
+            "<p>No balão você sempre vê onde está (<i>Tópico › Subtópico</i> e o passo). No fim de um tópico, "
+            "o balão oferece o próximo.</p>" + "".join(linhas))
 
 # (título no menu, conteúdo em HTML simples)
 TOPICOS = [
@@ -39,18 +46,20 @@ e ajuda a equipe a acompanhar cada uma até a liberação.</p>
 <li>No <i>Painel da empresa</i>, veja as notas por <b>prioridade</b> e clique numa nota para ver os detalhes.</li>
 <li>Registre o que foi feito em <b>Ação da equipe</b>.</li>
 </ol>
-<p>Prefere ver na prática? Use <b>▶ Tutoriais guiados</b>, aqui embaixo. O resumo apresenta as principais funções;
-o menu também abre diretamente o tutorial de cada atividade, sem percorrer as outras.</p>
+<p>Prefere ver na prática? Use <b>▶ Tutoriais guiados</b>, aqui embaixo: o resumo apresenta as principais funções
+e o menu abre cada <b>tópico</b> (painel, conferência do XML, materiais, regras…) ou só um <b>subtópico</b>.
+Veja o índice em <i>🎓 Tutoriais</i>.</p>
 <p>Use os tópicos ao lado para conhecer cada parte. Esta ajuda abre a qualquer momento pelo botão
 <b>❓ Ajuda</b> ou pela tecla <b>F1</b>.</p>
 """),
+    ("🎓 Tutoriais", "__TUTORIAIS__"),
     ("🏢 Empresas", """
 <h2>Empresas</h2>
 <p>Na aba <i>Empresas</i> fica o cadastro das empresas acompanhadas.</p>
 <ul>
 <li><b>+ Nova empresa</b>: informe nome, Inscrição Suframa, login e senha de acesso.</li>
 <li><b>Finalidade</b>: para que a empresa compra (comercialização, industrialização, uso e consumo ou ativo).
-Ela decide o que o mapa dos incentivos considera isento na conferência do XML. Ex.: comércio = Comercialização;
+Vale para os itens <b>sem material cadastrado</b> (aba <i>Materiais</i>). Ex.: comércio = Comercialização;
 geração de energia = Uso e consumo. Em branco, vale a finalidade padrão da aba <i>Regras</i>.</li>
 <li><b>Editar</b> (ou duplo clique na linha): altera os dados.</li>
 <li><b>Excluir</b>: tira a empresa do cadastro. O histórico de notas e os XML continuam guardados.</li>
@@ -86,14 +95,20 @@ sem ação da equipe.</p>
 <h3>Filtros</h3>
 <ul>
 <li><b>Busca</b>: NF, remetente, CNPJ, PIN ou chave.</li>
-<li><b>Prioridade</b> e <b>status</b>: mostram só o que interessa.</li>
+<li><b>Prioridade</b>, <b>status</b>, <b>conferência</b> e <b>material</b>: mostram só o que interessa
+(ex.: só as notas de gás natural, ou só as que têm item sem material).</li>
 <li><b>Mostrar notas que saíram do portal</b>: inclui as notas já resolvidas.</li>
 </ul>
+<h3>Colunas Conferência XML e Material</h3>
+<p><b>Conferência XML</b> mostra se a nota está certa (✔), com alerta (⚠) ou errada (✖). <b>Material</b> mostra o
+material dos itens e a finalidade (ex.: <i>Gás natural · Uso e consumo</i>); “Não cadastrado” indica item sem
+material.</p>
 <p>Clique no título de uma coluna para ordenar. Clique numa nota para abrir os detalhes à direita.</p>
 """),
     ("📝 Detalhe e ação da equipe", """
 <h2>Detalhe da nota e ação da equipe</h2>
-<p>Ao clicar numa nota, o painel da direita mostra a prioridade, os dados da nota e os itens.</p>
+<p>Ao clicar numa nota, o painel da direita mostra a prioridade, a ação da equipe, os <b>materiais da nota</b>
+(cada item com o material e a finalidade), a conferência do XML e os dados da nota.</p>
 <h3>Ação da equipe</h3>
 <ul>
 <li><b>Status</b>: em que pé está a nota (Pendente, Em análise, Aguardando transporte, Recebimento confirmado,
@@ -135,7 +150,8 @@ começando pelas mais urgentes. Até 200 notas por vez; o que passar disso fica 
 </ul>
 <h3>No detalhe da nota</h3>
 <ul>
-<li><b>Finalidade da entrada</b>: vem do cadastro da empresa; troque só para esta nota se precisar.</li>
+<li><b>Finalidade da entrada</b>: “Automática” usa o <b>material</b> de cada item e, sem material, a finalidade da
+empresa. Escolher outra finalidade vale para todos os itens só desta nota.</li>
 <li><b>Registrar como Nota errada</b>: grava o status <i>Nota errada — solicitar carta de correção</i> com os problemas
 na observação.</li>
 <li><b>Texto da carta de correção</b>: monta o e-mail para o fornecedor, pronto para copiar.</li>
@@ -153,6 +169,34 @@ bebidas alcoólicas, automóveis, perfumaria…).</li>
 equipe; <b>Restaurar padrão…</b> volta ao original.</li>
 </ul>
 """),
+    ("📦 Materiais", """
+<h2>Materiais</h2>
+<p>O cadastro de materiais define a <b>finalidade da entrada de cada item</b> da nota — e, com ela, o que o mapa dos
+incentivos considera isento na conferência do XML.</p>
+<h3>Exemplos (já cadastrados)</h3>
+<ul>
+<li><b>Gás natural</b> → <b>Uso e consumo</b>.</li>
+<li><b>Equipamentos de tecnologia</b> → <b>Uso e consumo</b> até R$ 1.200,00 por unidade;
+<b>acima de R$ 1.200,00 → Ativo imobilizado</b>.</li>
+</ul>
+<h3>Aba Materiais</h3>
+<ul>
+<li><b>+ Novo material</b>: nome, <b>como identificar o item</b> (prefixos do NCM, palavras na descrição e/ou código
+do produto) e a <b>finalidade</b>. “Outra finalidade acima de um valor” cria a regra de valor (unitário ou total do
+item). A prévia mostra quantos itens das notas o material pega.</li>
+<li><b>Ordem</b>: vale o <b>primeiro</b> material da lista que identificar o item (▲ ▼). Deixe os mais específicos em cima.</li>
+<li><b>Itens das notas</b>: os itens dos XML da empresa escolhida; marque <b>Só itens sem material</b> e use
+<b>Cadastrar material com o item selecionado</b>.</li>
+<li>Nada vale até <b>Salvar alterações</b>. <b>Exportar… / Importar…</b> compartilham o cadastro com a equipe.</li>
+</ul>
+<h3>No painel</h3>
+<ul>
+<li>Coluna <b>Material</b> e filtro <b>Todos os materiais</b> na lista de notas.</li>
+<li>No detalhe, <b>Materiais da nota</b>: cada item com material e finalidade (em negrito quando vem do material).
+<b>Cadastrar material do item selecionado</b> (ou duplo clique no item) cadastra e já aplica.</li>
+</ul>
+<p>Ordem da finalidade de um item: escolhida na nota › <b>material</b> › empresa › padrão das regras.</p>
+"""),
     ("🗂 Visão geral", """
 <h2>Visão geral</h2>
 <p>A aba <i>Visão geral</i> mostra <b>todas as empresas lado a lado</b>: notas aguardando, críticas, em atenção,
@@ -161,10 +205,11 @@ transporte pendente, valor total e data da última atualização.</p>
 """),
     ("📊 Exportar Excel", """
 <h2>Exportar Excel</h2>
-<p>O botão <b>Exportar Excel</b>, no topo, gera uma planilha da empresa escolhida com quatro abas:</p>
+<p>O botão <b>Exportar Excel</b>, no topo, gera uma planilha da empresa escolhida com cinco abas:</p>
 <ul>
 <li><b>Notas</b>: uma linha por nota, com prioridade, dados da nota, a ação da equipe e o resultado da conferência.</li>
 <li><b>Conferência</b>: uma linha por problema encontrado no XML (regra, itens, detalhe e ação sugerida).</li>
+<li><b>Materiais</b>: um item por linha, com material, finalidade e de onde ela veio.</li>
 <li><b>Itens</b>: os itens de cada nota.</li>
 <li><b>Itens XML</b>: os itens lidos do XML, com NCM, CFOP, valores e impostos.</li>
 </ul>
@@ -180,7 +225,7 @@ quantas notas foram lidas, quantos XML vieram e o que deu errado, se algo der.</
 <h2>Tema e atalhos</h2>
 <ul>
 <li><b>🌙 Escuro / ☀ Claro</b> (canto direito, ao lado da ajuda): troca o visual. A escolha fica salva.</li>
-<li><b>F1</b>: abre esta ajuda (e, por ela, os tutoriais guiados de cada atividade).</li>
+<li><b>F1</b>: abre esta ajuda (e, por ela, os tutoriais guiados por tópico e subtópico).</li>
 <li><b>Esc</b>: sai do tutorial guiado a qualquer momento.</li>
 <li><b>Ctrl+Shift+T</b>: troca o tema.</li>
 <li><b>Duplo clique numa nota</b>: abre a NF-e completa.</li>
@@ -197,7 +242,10 @@ tente mais tarde.</p>
 <p><b>Excluí uma empresa por engano.</b> Cadastre de novo com a mesma Inscrição Suframa: o histórico volta a aparecer.</p>
 <p><b>Uma nota sumiu da lista.</b> Ela pode ter saído do portal. Marque <b>Mostrar notas que saíram do portal</b>.</p>
 <p><b>A conferência aponta algo que não é erro para nós.</b> Na aba <i>Regras</i>, edite a regra (ou desmarque
-<b>Ativa</b>) e clique em <b>Salvar alterações</b>. Se for só a finalidade, ajuste no cadastro da empresa ou na nota.</p>
+<b>Ativa</b>) e clique em <b>Salvar alterações</b>. Se for a finalidade, cadastre o material do item (aba
+<i>Materiais</i>), ajuste a empresa ou escolha a finalidade na nota.</p>
+<p><b>Um item ficou com a finalidade errada.</b> Veja em <i>Materiais da nota</i> qual material pegou o item. Se
+for outro material, mude a ordem na aba <i>Materiais</i> (vale o primeiro da lista).</p>
 """),
 ]
 
@@ -236,14 +284,21 @@ class DialogoAjuda(QDialog):
         self.pediu_tutorial = False
         self.tutorial_id = "resumo"
         bt_tut = QPushButton("▶ Tutoriais guiados ▾")
-        bt_tut.setToolTip("Escolha o resumo ou um tutorial direto de cada atividade")
+        bt_tut.setToolTip("Resumo, tutorial completo ou um tópico/subtópico")
         menu_tut = QMenu(bt_tut)
-        resumo = menu_tut.addAction("Resumo das principais funções")
+        resumo = menu_tut.addAction("⚡ Resumo rápido (2 min)")
         resumo.triggered.connect(lambda: self._tutorial("resumo"))
+        completo = menu_tut.addAction("▶ Tutorial completo (todos os tópicos)")
+        completo.triggered.connect(lambda: self._tutorial("completo"))
         menu_tut.addSeparator()
-        for i, (titulo, _) in enumerate(_itens_tutoriais()):
-            acao = menu_tut.addAction(titulo)
-            acao.triggered.connect(lambda _=False, n=i: self._tutorial(f"atividade:{n}"))
+        for n, (tid, icone, titulo, _, subs) in enumerate(tutorial.ESTRUTURA, 1):
+            sub_menu = menu_tut.addMenu(f"{n}. {icone} {titulo}")
+            inteiro = sub_menu.addAction("▶ Tópico inteiro")
+            inteiro.triggered.connect(lambda _=False, t=tid: self._tutorial(f"topico:{t}"))
+            sub_menu.addSeparator()
+            for k, sub in enumerate(subs):
+                acao = sub_menu.addAction(f"{n}.{k + 1} {sub}")
+                acao.triggered.connect(lambda _=False, t=tid, i=k: self._tutorial(f"sub:{t}:{i}"))
         bt_tut.setMenu(menu_tut)
         bt_ant = QPushButton("◀ Anterior"); bt_ant.clicked.connect(lambda: self._ir(-1))
         bt_prox = QPushButton("Próximo ▶"); bt_prox.clicked.connect(lambda: self._ir(1))
@@ -267,8 +322,11 @@ class DialogoAjuda(QDialog):
     def _mostrar(self, i):
         if i < 0:
             return
-        corpo = TOPICOS[i][1].format(critica=tema.prioridade("critica")[0], atencao=tema.prioridade("atencao")[0],
-                                     normal=tema.prioridade("normal")[0])
+        if TOPICOS[i][1] == "__TUTORIAIS__":
+            corpo = _pagina_tutoriais()
+        else:
+            corpo = TOPICOS[i][1].format(critica=tema.prioridade("critica")[0], atencao=tema.prioridade("atencao")[0],
+                                         normal=tema.prioridade("normal")[0])
         destaque, texto, suave = tema.cor("destaque"), tema.cor("texto"), tema.cor("suave")
         self.texto.document().setDefaultStyleSheet(
             f"body {{ color:{texto}; font-family:'Segoe UI'; font-size:10.5pt; }}"
