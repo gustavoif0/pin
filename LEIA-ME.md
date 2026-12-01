@@ -13,8 +13,9 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 ## Ajuda dentro do app
 - Botão **❓ Ajuda** (canto direito da linha das abas) ou tecla **F1**: manual rápido com o que cada parte faz
   e como usar. Texto em `ajuda.py`. A caixa “Mostrar esta ajuda ao abrir o app” faz a ajuda abrir sempre.
-- **▶ Tutoriais guiados** (na janela de ajuda): o resumo apresenta as principais funções. O menu também permite
-  abrir diretamente o tutorial de cada atividade, sem percorrer as demais. O holofote mostra onde clicar;
+- **▶ Tutorial deste assunto** (na janela de ajuda): mostra só os tutoriais ligados à página aberta; a página
+  **🎓 Tutoriais** lista todos, por tópico e subtópico, como links. F1 / ❓ Ajuda abre já no assunto da aba
+  em que o usuário está. O holofote mostra onde clicar;
   em botões que executariam algo, o clique só avança — nada é executado. **Esc** sai a qualquer momento.
   Roteiros em `tutorial.py`.
 - Na **primeira abertura** o app sugere o tutorial (Fazer o tutorial / Ver a ajuda / Agora não).
@@ -96,8 +97,9 @@ item por linha). Regras: campos **Material** e **Finalidade do item**; regra pad
 `tutorial.py` — `ESTRUTURA` define 7 tópicos (Primeiros passos, Painel, Conferência do XML, Materiais, Regras e
 mapa, Relatórios, Ajuda) com subtópicos; `roteiro()` monta os passos de cada um. Cada tópico abre com uma tela
 que diz o que vem nele; o balão mostra *Tópico › Subtópico*, “Passo n de N” e uma barra de progresso; no fim de
-um tópico há o botão para o próximo. Pela **Ajuda → ▶ Tutoriais guiados**: resumo rápido, tutorial completo,
-um tópico inteiro ou só um subtópico. A página **🎓 Tutoriais** da ajuda lista o índice.
+um tópico há o botão para o próximo. Na **Ajuda**, o botão **▶ Tutorial deste assunto** mostra só os tutoriais
+da página aberta (`ajuda.TUTORIAIS_POR_PAGINA`, 1 a 4 itens) e “Ver todos os tutoriais…”; a página
+**🎓 Tutoriais** tem todos como links (resumo, completo, cada tópico e subtópico).
 
 ## Tema claro / escuro
 - Botão **🌙 Escuro / ☀ Claro** no canto direito da linha das abas (ou **Ctrl+Shift+T**).

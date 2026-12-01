@@ -2,6 +2,10 @@
 ajuda.py — manual rápido do app (botão "❓ Ajuda", tecla F1 e boas-vindas na primeira abertura).
 
 Texto curto, só para situar o usuário: o que cada parte faz e como usar.
+
+Tutoriais: o botão "▶ Tutorial deste assunto" mostra só os tutoriais ligados à página aberta
+(TUTORIAIS_POR_PAGINA), para não afogar o usuário em opções. A lista completa fica na página
+"🎓 Tutoriais", com um link para cada tópico e subtópico.
 """
 from __future__ import annotations
 
@@ -17,21 +21,67 @@ import tutorial
 _CONFIG = ("Bemol", "LiberacaoPIN")
 
 
+PAGINA_TUTORIAIS = "🎓 Tutoriais"
+
+# Tutoriais oferecidos em cada página da ajuda (só os relacionados ao assunto). Ids como em app.iniciar_tutorial.
+TUTORIAIS_POR_PAGINA = {
+    "👋 Boas-vindas": ["resumo", "topico:inicio"],
+    PAGINA_TUTORIAIS: ["resumo", "completo"],
+    "🏢 Empresas": ["sub:inicio:1"],
+    "⟳ Atualizar notas": ["sub:inicio:0"],
+    "📋 Painel da empresa": ["sub:painel:0", "sub:painel:1"],
+    "📝 Detalhe e ação da equipe": ["sub:painel:2"],
+    "📄 XML da nota": ["sub:painel:1", "sub:painel:2"],
+    "✅ Conferência e regras": ["sub:conferencia:0", "sub:conferencia:1", "sub:regras:0", "sub:regras:1"],
+    "📦 Materiais": ["sub:materiais:0", "sub:materiais:1", "sub:materiais:2"],
+    "🗂 Visão geral": ["sub:relatorios:0"],
+    "📊 Exportar Excel": ["sub:relatorios:0"],
+    "🧾 Log": ["sub:relatorios:1"],
+    "🎨 Tema e atalhos": ["sub:ajuda:0"],
+    "❔ Dúvidas comuns": ["resumo"],
+}
+
+
+def rotulo_tutorial(tid: str) -> str:
+    """Texto do item de menu/link de um tutorial."""
+    partes = tid.split(":")
+    if partes[0] == "resumo":
+        return "⚡ Resumo rápido (2 min)"
+    if partes[0] == "completo":
+        return "▶ Tutorial completo (todos os tópicos)"
+    for n, (t, icone, titulo, _, subs) in enumerate(tutorial.ESTRUTURA, 1):
+        if len(partes) > 1 and t == partes[1]:
+            if partes[0] == "topico":
+                return f"▶ {icone} {titulo} — tópico inteiro"
+            k = int(partes[2]) if len(partes) > 2 else 0
+            return f"{n}.{k + 1} {subs[k]}" if 0 <= k < len(subs) else titulo
+    return tid
+
+
+def tutoriais_da_pagina(titulo_pagina: str) -> list[str]:
+    return TUTORIAIS_POR_PAGINA.get(titulo_pagina, ["resumo"])
+
+
+def indice_pagina(titulo: str) -> int:
+    """Posição da página da ajuda pelo título (0 = boas-vindas, se não achar)."""
+    return next((i for i, (t, _) in enumerate(TOPICOS) if t == titulo), 0)
+
+
 def _pagina_tutoriais() -> str:
-    """Página da ajuda com o índice dos tutoriais (montada a partir de tutorial.ESTRUTURA)."""
+    """Página da ajuda com o índice dos tutoriais: cada tópico e subtópico é um link que inicia o tutorial."""
     linhas = []
-    for n, (_, icone, titulo, descricao, subs) in enumerate(tutorial.ESTRUTURA, 1):
-        itens = "".join(f"<li>{n}.{k} {sub}</li>" for k, sub in enumerate(subs, 1))
-        linhas.append(f"<h3>{n}. {icone} {titulo}</h3><p>{descricao}</p><ul>{itens}</ul>")
+    for n, (tid, icone, titulo, descricao, subs) in enumerate(tutorial.ESTRUTURA, 1):
+        itens = "".join(f"<li><a href='tut:sub:{tid}:{k}'>{n}.{k + 1} {sub}</a></li>" for k, sub in enumerate(subs))
+        linhas.append(f"<h3>{n}. {icone} {titulo}</h3><p>{descricao} "
+                      f"<a href='tut:topico:{tid}'>▶ Fazer o tópico inteiro</a></p><ul>{itens}</ul>")
     return ("<h2>Tutoriais guiados</h2>"
             "<p>O app escurece a tela e destaca, passo a passo, onde clicar. Nada é executado de verdade "
             "(só a troca de abas e a escolha de nota). <b>Esc</b> sai a qualquer momento.</p>"
-            "<p>Use o botão <b>▶ Tutoriais guiados</b>, aqui embaixo, para fazer:</p><ul>"
-            "<li><b>Resumo rápido</b>: as principais funções em 2 minutos;</li>"
-            "<li><b>Tutorial completo</b>: todos os tópicos, cada um com uma tela de abertura;</li>"
-            "<li><b>um tópico</b> inteiro ou <b>só um subtópico</b> (ex.: “4.2 Cadastro de materiais”).</li></ul>"
-            "<p>No balão você sempre vê onde está (<i>Tópico › Subtópico</i> e o passo). No fim de um tópico, "
-            "o balão oferece o próximo.</p>" + "".join(linhas))
+            "<p><b>Clique num tópico ou subtópico abaixo</b> para começar. Para ver tudo de uma vez: "
+            "<a href='tut:resumo'>⚡ resumo rápido</a> ou <a href='tut:completo'>▶ tutorial completo</a>.</p>"
+            "<p>Nas outras páginas da ajuda, o botão <b>▶ Tutorial deste assunto</b> mostra só os tutoriais daquele "
+            "assunto. No balão você sempre vê onde está (<i>Tópico › Subtópico</i> e o passo); no fim de um tópico, "
+            "ele oferece o próximo.</p>" + "".join(linhas))
 
 # (título no menu, conteúdo em HTML simples)
 TOPICOS = [
@@ -46,13 +96,12 @@ e ajuda a equipe a acompanhar cada uma até a liberação.</p>
 <li>No <i>Painel da empresa</i>, veja as notas por <b>prioridade</b> e clique numa nota para ver os detalhes.</li>
 <li>Registre o que foi feito em <b>Ação da equipe</b>.</li>
 </ol>
-<p>Prefere ver na prática? Use <b>▶ Tutoriais guiados</b>, aqui embaixo: o resumo apresenta as principais funções
-e o menu abre cada <b>tópico</b> (painel, conferência do XML, materiais, regras…) ou só um <b>subtópico</b>.
-Veja o índice em <i>🎓 Tutoriais</i>.</p>
+<p>Prefere ver na prática? Use <b>▶ Tutorial deste assunto</b>, aqui embaixo. Em cada página da ajuda esse botão
+mostra só os tutoriais daquele assunto; todos os tutoriais, por tópico e subtópico, ficam em <i>🎓 Tutoriais</i>.</p>
 <p>Use os tópicos ao lado para conhecer cada parte. Esta ajuda abre a qualquer momento pelo botão
-<b>❓ Ajuda</b> ou pela tecla <b>F1</b>.</p>
+<b>❓ Ajuda</b> ou pela tecla <b>F1</b> — já no assunto da aba em que você está.</p>
 """),
-    ("🎓 Tutoriais", "__TUTORIAIS__"),
+    (PAGINA_TUTORIAIS, "__TUTORIAIS__"),
     ("🏢 Empresas", """
 <h2>Empresas</h2>
 <p>Na aba <i>Empresas</i> fica o cadastro das empresas acompanhadas.</p>
@@ -273,6 +322,7 @@ class DialogoAjuda(QDialog):
         self.menu.setStyleSheet("QListWidget { font-size: 10.5pt; } QListWidget::item { padding: 7px 6px; }")
         self.texto = QTextBrowser()
         self.texto.setOpenLinks(False)
+        self.texto.anchorClicked.connect(self._link)
         split.addWidget(self.menu); split.addWidget(self.texto)
         split.setStretchFactor(1, 1)
         lay.addWidget(split, 1)
@@ -283,23 +333,11 @@ class DialogoAjuda(QDialog):
         self.chk.toggled.connect(_salvar_mostrar_ao_abrir)
         self.pediu_tutorial = False
         self.tutorial_id = "resumo"
-        bt_tut = QPushButton("▶ Tutoriais guiados ▾")
-        bt_tut.setToolTip("Resumo, tutorial completo ou um tópico/subtópico")
-        menu_tut = QMenu(bt_tut)
-        resumo = menu_tut.addAction("⚡ Resumo rápido (2 min)")
-        resumo.triggered.connect(lambda: self._tutorial("resumo"))
-        completo = menu_tut.addAction("▶ Tutorial completo (todos os tópicos)")
-        completo.triggered.connect(lambda: self._tutorial("completo"))
-        menu_tut.addSeparator()
-        for n, (tid, icone, titulo, _, subs) in enumerate(tutorial.ESTRUTURA, 1):
-            sub_menu = menu_tut.addMenu(f"{n}. {icone} {titulo}")
-            inteiro = sub_menu.addAction("▶ Tópico inteiro")
-            inteiro.triggered.connect(lambda _=False, t=tid: self._tutorial(f"topico:{t}"))
-            sub_menu.addSeparator()
-            for k, sub in enumerate(subs):
-                acao = sub_menu.addAction(f"{n}.{k + 1} {sub}")
-                acao.triggered.connect(lambda _=False, t=tid, i=k: self._tutorial(f"sub:{t}:{i}"))
-        bt_tut.setMenu(menu_tut)
+        self.bt_tut = QPushButton("▶ Tutorial deste assunto ▾")
+        self.bt_tut.setToolTip("Tutoriais guiados sobre o assunto desta página.\nTodos os tutoriais: página 🎓 Tutoriais.")
+        self.menu_tut = QMenu(self.bt_tut)
+        self.bt_tut.setMenu(self.menu_tut)
+        bt_tut = self.bt_tut
         bt_ant = QPushButton("◀ Anterior"); bt_ant.clicked.connect(lambda: self._ir(-1))
         bt_prox = QPushButton("Próximo ▶"); bt_prox.clicked.connect(lambda: self._ir(1))
         bt_ok = QPushButton("Fechar"); bt_ok.setObjectName("primario"); bt_ok.clicked.connect(self.accept)
@@ -310,6 +348,24 @@ class DialogoAjuda(QDialog):
 
         self.menu.currentRowChanged.connect(self._mostrar)
         self.menu.setCurrentRow(topico)
+
+    def _montar_menu_tutoriais(self, titulo_pagina: str):
+        """Só os tutoriais ligados à página aberta + atalho para a lista completa."""
+        m = self.menu_tut
+        m.clear()
+        m.addSection("Tutoriais sobre este assunto")
+        for tid in tutoriais_da_pagina(titulo_pagina):
+            acao = m.addAction(rotulo_tutorial(tid))
+            acao.triggered.connect(lambda _=False, t=tid: self._tutorial(t))
+        if titulo_pagina != PAGINA_TUTORIAIS:
+            m.addSeparator()
+            todos = m.addAction("📚 Ver todos os tutoriais…")
+            todos.triggered.connect(lambda: self.menu.setCurrentRow(indice_pagina(PAGINA_TUTORIAIS)))
+
+    def _link(self, url):
+        alvo = url.toString()
+        if alvo.startswith("tut:"):
+            self._tutorial(alvo[4:])
 
     def _tutorial(self, tutorial_id="resumo"):
         self.pediu_tutorial = True
@@ -331,5 +387,6 @@ class DialogoAjuda(QDialog):
         self.texto.document().setDefaultStyleSheet(
             f"body {{ color:{texto}; font-family:'Segoe UI'; font-size:10.5pt; }}"
             f"h2 {{ color:{destaque}; margin-bottom:6px; }} h3 {{ color:{destaque}; margin:10px 0 2px 0; }}"
-            f"li {{ margin-bottom:4px; }} i {{ color:{suave}; }}")
+            f"li {{ margin-bottom:4px; }} i {{ color:{suave}; }} a {{ color:{destaque}; font-weight:600; }}")
         self.texto.setHtml(f"<body>{corpo}</body>")
+        self._montar_menu_tutoriais(TOPICOS[i][0])

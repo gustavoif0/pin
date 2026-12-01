@@ -8,8 +8,9 @@ selecionar uma nota funcionam de verdade.
 
 Organização (ESTRUTURA): cada tópico tem uma tela de abertura (o que vem nele) e subtópicos com os passos.
 O balão mostra sempre onde o usuário está: "Tópico › Subtópico", passo n de N e uma barra de progresso.
-Dá para fazer o tutorial completo, um tópico inteiro ou só um subtópico (menu da Ajuda); no fim de um
-tópico, o balão oferece o próximo.
+Dá para fazer o tutorial completo, um tópico inteiro ou só um subtópico (página "🎓 Tutoriais" da Ajuda; nas
+outras páginas, o botão "▶ Tutorial deste assunto" mostra só os do assunto); no fim de um tópico, o balão
+oferece o próximo.
 """
 from __future__ import annotations
 
@@ -344,7 +345,7 @@ class Tutorial(QWidget):
             titulo = "✔ Tópico concluído"
             texto = (f"Você concluiu <b>{self.nome}</b>." +
                      (" Quer seguir para o próximo tópico?" if self.seguinte else
-                      " Os outros tópicos ficam no menu <b>▶ Tutoriais guiados</b> da <b>❓ Ajuda</b> (F1)."))
+                      " Os outros tópicos ficam na página <b>🎓 Tutoriais</b> da <b>❓ Ajuda</b> (F1)."))
         else:
             titulo = "🎉 Pronto!"
             texto = ("Você conheceu as principais partes do app. Sempre que precisar, use o botão "
@@ -588,8 +589,9 @@ def roteiro(j) -> list[Topico]:
         ],
         "ajuda": [
             [Passo("De volta ao painel", "Clique para voltar ao painel da empresa.", aba(painel), executa=True),
-             Passo("Ajuda", "O manual rápido fica aqui (ou na tecla F1). Pelo menu “▶ Tutoriais guiados” você refaz "
-                   "qualquer tópico ou subtópico.", R(j.bt_ajuda)),
+             Passo("Ajuda", "O manual rápido fica aqui (ou na tecla F1) e abre no assunto da aba em que você está. "
+                   "“▶ Tutorial deste assunto” mostra só os tutoriais daquele assunto; a página “🎓 Tutoriais” "
+                   "tem todos.", R(j.bt_ajuda)),
              Passo("Tema", "Troca entre o visual claro e o escuro.", R(j.bt_tema))],
         ],
     }

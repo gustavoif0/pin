@@ -558,7 +558,7 @@ class Janela(QMainWindow):
         self.bt_ajuda = QPushButton("❓ Ajuda"); self.bt_ajuda.setObjectName("tema")
         self.bt_ajuda.setCursor(Qt.PointingHandCursor)
         self.bt_ajuda.setToolTip("Manual rápido: como usar cada parte do app (F1)")
-        self.bt_ajuda.clicked.connect(lambda: self._abrir_ajuda())
+        self.bt_ajuda.clicked.connect(lambda: self._abrir_ajuda(self._pagina_ajuda_contexto()))
         self.bt_tema = QPushButton(); self.bt_tema.setObjectName("tema"); self.bt_tema.setCursor(Qt.PointingHandCursor)
         self.bt_tema.setToolTip("Alternar entre tema claro e escuro (Ctrl+Shift+T)")
         self.bt_tema.clicked.connect(self._alternar_tema)
@@ -572,7 +572,7 @@ class Janela(QMainWindow):
         atalho = QShortcut(QKeySequence("Ctrl+Shift+T"), self)
         atalho.activated.connect(self._alternar_tema)
         atalho_ajuda = QShortcut(QKeySequence("F1"), self)
-        atalho_ajuda.activated.connect(lambda: self._abrir_ajuda())
+        atalho_ajuda.activated.connect(lambda: self._abrir_ajuda(self._pagina_ajuda_contexto()))
 
         self._recarregar_combo()
         if not self.empresas:
@@ -612,6 +612,14 @@ class Janela(QMainWindow):
         return w
 
     # ----------------------------------------------------------- ajuda
+    def _pagina_ajuda_contexto(self) -> int:
+        """Página da ajuda ligada à aba aberta (a ajuda já abre no assunto, com os tutoriais dele)."""
+        atual = self.abas.currentWidget()
+        paginas = {self.abas.widget(0): "📋 Painel da empresa", self.abas.widget(1): "🗂 Visão geral",
+                   self.abas.widget(2): "🏢 Empresas", self.aba_materiais: "📦 Materiais",
+                   self.aba_regras: "✅ Conferência e regras", self.w_log: "🧾 Log"}
+        return ajuda.indice_pagina(paginas.get(atual, "👋 Boas-vindas"))
+
     def _abrir_ajuda(self, topico: int = 0):
         dlg = ajuda.DialogoAjuda(self, topico)
         dlg.exec()
