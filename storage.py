@@ -10,6 +10,7 @@ Estrutura de pastas (ao lado do app):
             XML/<chave>.xml              -> XML das NF-e baixados
             xml_downloads.json           -> data/hora do download de cada XML
             XML/<chave>.json             -> todos os campos importados do XML (nfe_xml.py)
+        regras.json                      -> regras de conferência e mapa dos incentivos (regras.py)
 """
 from __future__ import annotations
 
@@ -35,10 +36,15 @@ ARQ_INSCRICOES = DADOS / "Inscricoes_Suframa.json"
 ARQ_ACOMPANHAMENTO = DADOS / "acompanhamento.json"
 
 CAMPOS_EMPRESA = ["Empresa", "Inscricao Suframa", "Login", "Senha"]
+CAMPOS_OPCIONAIS = ["Finalidade"]       # finalidade da entrada no mapa dos incentivos (vazio = padrão das regras)
 
+STATUS_NOTA_ERRADA = "Nota errada — solicitar carta de correção"
 STATUS_INTERNOS = [
     "Pendente",
     "Em análise",
+    STATUS_NOTA_ERRADA,
+    "Carta de correção solicitada",
+    "Carta de correção recebida",
     "Aguardando transporte",
     "Dados de transporte informados",
     "Recebimento confirmado",
@@ -131,12 +137,12 @@ def carregar_empresas() -> list[dict]:
         dados = dados.get("empresas", [])
     empresas = []
     for e in dados:
-        empresas.append({c: str(e.get(c, "")).strip() for c in CAMPOS_EMPRESA})
+        empresas.append({c: str(e.get(c, "")).strip() for c in CAMPOS_EMPRESA + CAMPOS_OPCIONAIS})
     return empresas
 
 
 def salvar_empresas(empresas: list[dict]) -> None:
-    _gravar_json(ARQ_INSCRICOES, [{c: e.get(c, "") for c in CAMPOS_EMPRESA} for e in empresas])
+    _gravar_json(ARQ_INSCRICOES, [{c: e.get(c, "") for c in CAMPOS_EMPRESA + CAMPOS_OPCIONAIS} for e in empresas])
 
 
 def chave_empresa(empresa: dict) -> str:
@@ -357,6 +363,18 @@ def salvar_acompanhamento_nota(nid: str, status: str, responsavel: str, observac
     todos[nid] = reg
     _gravar_json(ARQ_ACOMPANHAMENTO, todos)
     return reg
+
+
+def salvar_finalidade_nota(nid: str, finalidade: str) -> None:
+    """Finalidade da entrada só desta nota (vazio = volta a usar a da empresa)."""
+    todos = carregar_acompanhamento()
+    reg = todos.get(nid, {"historico": []})
+    if finalidade:
+        reg["finalidade"] = finalidade
+    else:
+        reg.pop("finalidade", None)
+    todos[nid] = reg
+    _gravar_json(ARQ_ACOMPANHAMENTO, todos)
 
 
 # ------------------------------------------------------------------ regras

@@ -4,9 +4,10 @@ Liberação de PIN — painel local para acompanhar as notas do SIMNAC/SUFRAMA p
     python app.py
 
 Abas:
-  • Painel da empresa — indicadores, notas com prioridade por prazo de vistoria, detalhe e ações
+  • Painel da empresa — indicadores, notas com prioridade por prazo de vistoria, conferência do XML, detalhe e ações
   • Visão geral      — todas as empresas lado a lado
   • Empresas         — cadastro (Inscricoes_Suframa.json)
+  • Regras           — regras de conferência do XML e mapa dos incentivos fiscais (editáveis; regras.py/tela_regras.py)
   • Log              — o que o robô fez na última atualização
 """
 from __future__ import annotations
@@ -33,7 +34,9 @@ from PySide6.QtWidgets import (
 
 import ajuda
 import nfe_xml
+import regras
 import storage as st
+import tela_regras
 import tema
 import tutorial
 
@@ -448,6 +451,14 @@ class DialogoEmpresa(QDialog):
             else:
                 lay.addRow(("Inscrição Suframa" if c == "Inscricao Suframa" else c) + ":", le)
             self.campos[c] = le
+        padrao = regras.carregar()["config"].get("finalidade_padrao", "")
+        self.finalidade = lista_suspensa([f"Padrão das regras ({padrao})"] + regras.FINALIDADES)
+        if empresa.get("Finalidade") in regras.FINALIDADES:
+            self.finalidade.setCurrentText(empresa["Finalidade"])
+        self.finalidade.setToolTip("Finalidade das entradas desta empresa no mapa dos incentivos fiscais.\n"
+                                   "Ex.: comércio = Comercialização; geração de energia = Uso e consumo.\n"
+                                   "Pode ser ajustada nota a nota no painel.")
+        lay.addRow("Finalidade:", self.finalidade)
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         bb.accepted.connect(self._validar)
         bb.rejected.connect(self.reject)
@@ -461,7 +472,9 @@ class DialogoEmpresa(QDialog):
         self.accept()
 
     def valores(self):
-        return {c: le.text().strip() for c, le in self.campos.items()}
+        v = {c: le.text().strip() for c, le in self.campos.items()}
+        v["Finalidade"] = self.finalidade.currentText() if self.finalidade.currentIndex() > 0 else ""
+        return v
 
 
 # ================================================================== cartões
@@ -493,8 +506,11 @@ class Cartao(QFrame):
 
 # ================================================================ janela
 class Janela(QMainWindow):
-    COLS = ["Prioridade", "Dias p/ vistoria", "Data limite", "Nº NF", "Remetente", "UF", "Valor (R$)",
-            "Emissão", "PIN", "Transporte", "Situação no portal", "Status interno", "Responsável"]
+    COLS = ["Prioridade", "Dias p/ vistoria", "Conferência XML", "Data limite", "Nº NF", "Remetente", "UF",
+            "Valor (R$)", "Emissão", "PIN", "Transporte", "Situação no portal", "Status interno", "Responsável"]
+    COL_CONF, COL_REMETENTE, COL_TRANSPORTE = 2, 5, 10
+    FILTROS_CONF = {"Nota errada": {"erro"}, "Com alerta": {"alerta"}, "OK": {"ok"},
+                    "Sem XML": {"sem_xml", "sem_chave", "xml_erro"}}
 
     def __init__(self):
         super().__init__()
@@ -506,6 +522,7 @@ class Janela(QMainWindow):
         st.garantir_estrutura()
         self.empresas = st.carregar_empresas()
         self.dados_emp = {}
+        self.conf = {}            # conferência do XML de cada nota da empresa escolhida (regras.py)
         self.nota_atual = None
         self.xml_atual = None
         self.thread = None
@@ -522,7 +539,11 @@ class Janela(QMainWindow):
         self.abas.addTab(self._aba_painel(), "Painel da empresa")
         self.abas.addTab(self._aba_geral(), "Visão geral")
         self.abas.addTab(self._aba_empresas(), "Empresas")
-        self.abas.addTab(self._aba_log(), "Log")
+        self.aba_regras = tela_regras.AbaRegras()
+        self.aba_regras.salvo.connect(self._regras_alteradas)
+        self.abas.addTab(self.aba_regras, "Regras")
+        self.w_log = self._aba_log()
+        self.abas.addTab(self.w_log, "Log")
         raiz.addWidget(self.abas, 1)
 
         # ajuda e troca de tema: canto direito da linha das abas (sempre visíveis)
@@ -588,10 +609,10 @@ class Janela(QMainWindow):
         dlg = ajuda.DialogoAjuda(self, topico)
         dlg.exec()
         if dlg.pediu_tutorial:
-            QTimer.singleShot(150, self.iniciar_tutorial)
+            QTimer.singleShot(150, lambda: self.iniciar_tutorial(dlg.tutorial_id))
 
-    def iniciar_tutorial(self):
-        """Tutorial guiado com holofote (tutorial.py)."""
+    def iniciar_tutorial(self, tutorial_id="resumo"):
+        """Abre o resumo ou um tutorial independente de atividade."""
         if self.thread:
             QMessageBox.information(self, "Tutorial", "Aguarde a atualização em andamento terminar.")
             return
@@ -601,8 +622,14 @@ class Janela(QMainWindow):
 
         def fim():
             self._tutorial = None
-            self.abas.setCurrentIndex(aba_antes if aba_antes != 3 else 0)
-        self._tutorial = tutorial.Tutorial(self, tutorial.passos_padrao(self), ao_terminar=fim)
+            self.abas.setCurrentIndex(aba_antes if aba_antes != self.abas.indexOf(self.w_log) else 0)
+        if tutorial_id == "resumo":
+            passos = tutorial.passos_resumo(self)
+        else:
+            indice = int(tutorial_id.split(":", 1)[1])
+            itens = tutorial.tutoriais_individuais(self)
+            passos = itens[indice][1]
+        self._tutorial = tutorial.Tutorial(self, passos, ao_terminar=fim)
         self._tutorial.iniciar()
 
     def boas_vindas(self):
@@ -626,7 +653,7 @@ class Janela(QMainWindow):
         caixa.setDefaultButton(b_tut)
         caixa.exec()
         if caixa.clickedButton() is b_tut:
-            self.iniciar_tutorial()
+            self.iniciar_tutorial("resumo")
         elif caixa.clickedButton() is b_ajuda:
             self._abrir_ajuda()
 
@@ -664,10 +691,12 @@ class Janela(QMainWindow):
     def _aplicar_tema_janela(self):
         """Recolore o que tem cor própria (cartões, rótulos, linhas das tabelas)."""
         self._texto_bt_tema()
-        for c in (self.c_total, self.c_crit, self.c_aten, self.c_transp, self.c_pend):
+        for c in (self.c_total, self.c_crit, self.c_aten, self.c_errada, self.c_transp, self.c_pend):
             c.aplicar_tema()
         self.aviso_vazio.setStyleSheet(f"color:{tema.cor('suave')}; font-size:12pt; padding:30px;")
         self.a_hist.setStyleSheet(f"color:{tema.cor('suave')};font-size:8.5pt")
+        self.cf_info.setStyleSheet(f"color:{tema.cor('suave')};")
+        self.aba_regras.aplicar_tema()
         self._preencher_tabela()
         self._preencher_geral()
 
@@ -683,9 +712,10 @@ class Janela(QMainWindow):
         self.c_total = Cartao("Notas aguardando confirmação", lambda: tema.cor("destaque"))
         self.c_crit = Cartao("Críticas / vencidas (< 30 dias)", lambda: tema.prioridade("critica")[0])
         self.c_aten = Cartao("Atenção (30 a 59 dias)", lambda: tema.prioridade("atencao")[0])
+        self.c_errada = Cartao("Notas erradas (conferência XML)", lambda: tema.cor("erro"))
         self.c_transp = Cartao("Transporte não informado", lambda: tema.cor("laranja"))
         self.c_pend = Cartao("Sem ação da equipe", lambda: tema.cor("azul"))
-        for c in (self.c_total, self.c_crit, self.c_aten, self.c_transp, self.c_pend):
+        for c in (self.c_total, self.c_crit, self.c_aten, self.c_errada, self.c_transp, self.c_pend):
             cards.addWidget(c)
         lay.addLayout(cards)
 
@@ -693,12 +723,14 @@ class Janela(QMainWindow):
         self.f_busca = QLineEdit(); self.f_busca.setPlaceholderText("Buscar NF, remetente, CNPJ, PIN, chave…")
         self.f_prior = lista_suspensa(["Todas as prioridades"] + [v[2] for v in CORES.values()])
         self.f_status = lista_suspensa(["Todos os status"] + st.STATUS_INTERNOS)
+        self.f_conf = lista_suspensa(["Todas as conferências"] + list(self.FILTROS_CONF))
+        self.f_conf.setToolTip("Resultado da conferência do XML pelas regras (aba Regras)")
         self.f_fora = QCheckBox("Mostrar notas que saíram do portal")
-        for x in (self.f_busca, self.f_prior, self.f_status, self.f_fora):
+        for x in (self.f_busca, self.f_prior, self.f_status, self.f_conf, self.f_fora):
             (x.textChanged if isinstance(x, QLineEdit) else
              x.toggled if isinstance(x, QCheckBox) else x.currentIndexChanged).connect(self._preencher_tabela)
         filtros.addWidget(self.f_busca, 2); filtros.addWidget(self.f_prior); filtros.addWidget(self.f_status)
-        filtros.addWidget(self.f_fora)
+        filtros.addWidget(self.f_conf); filtros.addWidget(self.f_fora)
         self.bt_xml_lote = QPushButton("⬇ XML pendentes")
         self.bt_xml_lote.setToolTip("Consulta no consultadanfe.com (Envio em Lote, 20 chaves por vez) o XML das notas\n"
                                     "da empresa que ainda não têm XML, e importa todos os campos.")
@@ -716,8 +748,8 @@ class Janela(QMainWindow):
         self.tabela.horizontalHeader().setSortIndicator(1, Qt.AscendingOrder)  # mais urgentes primeiro
         hh = self.tabela.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(4, QHeaderView.Interactive)
-        hh.resizeSection(4, 260)
+        hh.setSectionResizeMode(self.COL_REMETENTE, QHeaderView.Interactive)
+        hh.resizeSection(self.COL_REMETENTE, 260)
         self.tabela.setItemDelegate(DelegadoLinhaSelecionada(self.tabela))
         self.tabela.verticalHeader().setDefaultSectionSize(28)  # espaço para a fonte maior da linha selecionada
         self.tabela.itemSelectionChanged.connect(self._selecionar_nota)
@@ -755,6 +787,32 @@ class Janela(QMainWindow):
         fl.addRow(bts); fl.addRow(self.a_hist)
         lay.addWidget(g)
         self.grupo_acao = g
+
+        # ---- conferência do XML (regras + mapa dos incentivos)
+        gc = QGroupBox("Conferência do XML (regras e mapa dos incentivos)"); vc = QVBoxLayout(gc); self.grupo_conf = gc
+        self.cf_estado = QLabel(""); self.cf_estado.setWordWrap(True)
+        hf = QHBoxLayout(); hf.setSpacing(6)
+        hf.addWidget(QLabel("Finalidade da entrada:"))
+        self.cf_finalidade = lista_suspensa()
+        self.cf_finalidade.setToolTip("Finalidade desta nota no mapa dos incentivos. “Da empresa” usa a do cadastro.")
+        self.cf_finalidade.currentIndexChanged.connect(self._finalidade_nota_mudou)
+        hf.addWidget(self.cf_finalidade, 1)
+        self.cf_info = QLabel(""); self.cf_info.setWordWrap(True)
+        self.cf_info.setStyleSheet(f"color:{tema.cor('suave')};")
+        self.cf_lista = QLabel(""); self.cf_lista.setWordWrap(True); self.cf_lista.setTextFormat(Qt.RichText)
+        self.cf_lista.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        hb = QHBoxLayout()
+        self.bt_nota_errada = QPushButton("Registrar como Nota errada")
+        self.bt_nota_errada.setToolTip("Grava em “Ação da equipe” o status “Nota errada — solicitar carta de correção”\n"
+                                       "com os problemas encontrados na observação.")
+        self.bt_nota_errada.clicked.connect(self._registrar_nota_errada)
+        self.bt_carta = QPushButton("Texto da carta de correção")
+        self.bt_carta.setToolTip("Monta o texto para pedir a carta de correção ao fornecedor (para copiar no e-mail)")
+        self.bt_carta.clicked.connect(self._carta_correcao)
+        hb.addWidget(self.bt_nota_errada); hb.addWidget(self.bt_carta)
+        vc.addWidget(self.cf_estado); vc.addLayout(hf); vc.addWidget(self.cf_info); vc.addWidget(self.cf_lista)
+        vc.addLayout(hb)
+        lay.addWidget(gc)
 
         # ---- XML da NF-e
         gx = QGroupBox("XML da NF-e"); vx = QVBoxLayout(gx); self.grupo_xml = gx
@@ -802,9 +860,10 @@ class Janela(QMainWindow):
     def _aba_geral(self):
         w = QWidget(); lay = QVBoxLayout(w)
         lay.addWidget(QLabel("Duplo clique numa empresa para abrir o painel dela."))
-        self.t_geral = QTableWidget(0, 8)
+        self.t_geral = QTableWidget(0, 9)
         self.t_geral.setHorizontalHeaderLabels(["Empresa", "Inscrição Suframa", "Notas no portal", "Críticas/vencidas",
-                                                "Atenção", "Transporte pendente", "Valor total (R$)", "Última atualização"])
+                                                "Atenção", "Notas erradas (XML)", "Transporte pendente",
+                                                "Valor total (R$)", "Última atualização"])
         self.t_geral.verticalHeader().setVisible(False)
         self.t_geral.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.t_geral.setSortingEnabled(True)
@@ -818,8 +877,8 @@ class Janela(QMainWindow):
     def _aba_empresas(self):
         w = QWidget(); lay = QVBoxLayout(w)
         lay.addWidget(QLabel(f"Cadastro salvo em: {st.ARQ_INSCRICOES}"))
-        self.t_emp = QTableWidget(0, 4)
-        self.t_emp.setHorizontalHeaderLabels(["Empresa", "Inscrição Suframa", "Login", "Senha"])
+        self.t_emp = QTableWidget(0, 5)
+        self.t_emp.setHorizontalHeaderLabels(["Empresa", "Inscrição Suframa", "Login", "Senha", "Finalidade"])
         self.t_emp.verticalHeader().setVisible(False)
         self.t_emp.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.t_emp.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -886,6 +945,8 @@ class Janela(QMainWindow):
         acomp = st.carregar_acompanhamento()
         notas = self._notas()
         ativas = [n for n in notas if n.get("presente_no_portal", True)]
+        emp_sel = self._empresa_sel()
+        self.conf = regras.conferir_empresa(emp_sel, notas, acomp) if emp_sel and notas else {}
 
         # cartões
         pr = [st.prioridade(n) for n in ativas]
@@ -899,6 +960,9 @@ class Janela(QMainWindow):
         self.c_total.definir(len(ativas), f"R$ {st.float_para_br(val)}")
         self.c_crit.definir(crit, f"R$ {st.float_para_br(val_crit)}")
         self.c_aten.definir(aten)
+        estados = [self.conf.get(n.get("id"), {}).get("estado") for n in ativas]
+        sem_xml = sum(e in ("sem_xml", "sem_chave", "xml_erro") for e in estados)
+        self.c_errada.definir(estados.count("erro"), f"{estados.count('alerta')} com alerta · {sem_xml} sem XML")
         self.c_transp.definir(transp)
         self.c_pend.definir(sem_acao, "status “Pendente”")
 
@@ -907,9 +971,9 @@ class Janela(QMainWindow):
         prior_txt = self.f_prior.currentText()
         prior_sel = next((k for k, v in CORES.items() if v[2] == prior_txt), None)
         status_sel = self.f_status.currentText() if self.f_status.currentIndex() > 0 else None
+        conf_sel = self.FILTROS_CONF.get(self.f_conf.currentText()) if self.f_conf.currentIndex() > 0 else None
         mostrar_fora = self.f_fora.isChecked()
 
-        emp_sel = self._empresa_sel()
         pend = len(st.chaves_sem_xml(emp_sel, self.dados_emp)) if emp_sel and self.dados_emp else 0
         self.bt_xml_lote.setText(f"⬇ XML pendentes ({pend})")
         self.bt_xml_lote.setEnabled(pend > 0 and self.thread is None)
@@ -927,6 +991,9 @@ class Janela(QMainWindow):
             status = a.get("status", "Pendente")
             if status_sel and status != status_sel:
                 continue
+            cf = self.conf.get(n.get("id"), {})
+            if conf_sel and cf.get("estado") not in conf_sel:
+                continue
             g, d = n.get("grid", {}), n.get("detalhe", {})
             if busca:
                 alvo = " ".join([*g.values(), d.get("Nº Chave de Acesso", ""), st.so_digitos(g.get("CNPJ do remetente"))]).lower()
@@ -938,6 +1005,7 @@ class Janela(QMainWindow):
             valores = [
                 Item(rotulo, ORDEM_PRIOR[p]),
                 Item("" if dias is None else dias, 99999 if dias is None else dias, Qt.AlignCenter),
+                Item(regras.rotulo_estado(cf), regras.ordem_estado(cf)),
                 Item(g.get("Data Limite da Vistoria", ""), chave_data(g.get("Data Limite da Vistoria")), Qt.AlignCenter),
                 Item(g.get("Nº Nota Fiscal", ""), int(st.so_digitos(g.get("Nº Nota Fiscal")) or 0)),
                 Item(g.get("Razão Social", "")),
@@ -954,8 +1022,10 @@ class Janela(QMainWindow):
                 it.setBackground(QColor(cor_fundo))
                 if c in (0, 1):
                     it.setForeground(QColor(cor_txt)); f = it.font(); f.setBold(True); it.setFont(f)
-                if c == 9 and st.transporte_pendente(n):
+                if c == self.COL_TRANSPORTE and st.transporte_pendente(n):
                     it.setForeground(QColor(tema.cor("laranja")))
+                if c == self.COL_CONF:
+                    self._colorir_conf(it, cf)
                 if p == "fora":
                     f = it.font(); f.setItalic(True); it.setFont(f)
                 self.tabela.setItem(r, c, it)
@@ -971,6 +1041,16 @@ class Janela(QMainWindow):
         if self.nota_atual is None:
             self._mostrar_detalhe(None)
 
+    def _cor_conf(self, estado):
+        return {"erro": tema.cor("erro"), "alerta": tema.cor("laranja"), "xml_erro": tema.cor("laranja"),
+                "ok": tema.cor("destaque")}.get(estado, tema.cor("suave"))
+
+    def _colorir_conf(self, it, cf):
+        it.setForeground(QColor(self._cor_conf(cf.get("estado"))))
+        if cf.get("estado") in ("erro", "alerta"):
+            f = it.font(); f.setBold(True); it.setFont(f)
+            it.setToolTip(regras.resumo_ocorrencias(cf))
+
     def _selecionar_nota(self):
         linhas = self.tabela.selectionModel().selectedRows()
         if not linhas:
@@ -980,8 +1060,10 @@ class Janela(QMainWindow):
         self._mostrar_detalhe(nota)
 
     def _habilitar_detalhe(self, on):
-        for w in (self.a_status, self.a_resp, self.a_obs, self.a_salvar, self.bt_copiar):
+        for w in (self.a_status, self.a_resp, self.a_obs, self.a_salvar, self.bt_copiar, self.cf_finalidade):
             w.setEnabled(on)
+        if not on:
+            self.bt_nota_errada.setEnabled(False); self.bt_carta.setEnabled(False)
 
     def _mostrar_detalhe(self, nota):
         self.nota_atual = nota
@@ -992,6 +1074,7 @@ class Janela(QMainWindow):
         self.d_itens.clear(); self.d_itens.setRowCount(0); self.d_itens.setColumnCount(0)
         self.d_info.clear()
         self._atualizar_xml(nota)
+        self._mostrar_conferencia(nota)
         if not nota:
             self.d_titulo.setText("Selecione uma nota"); self.d_badge.setText(""); self.a_hist.setText("")
             self._habilitar_detalhe(False)
@@ -1124,6 +1207,116 @@ class Janela(QMainWindow):
                         f"<td>{html.escape(v)}</td></tr>" for k, v in linhas if v and v.strip(" —/"))
         return f"<table cellspacing='0' cellpadding='1'>{corpo}</table>"
 
+    # ----------------------------------------------------------- conferência do XML
+    def _mostrar_conferencia(self, nota):
+        """Resultado das regras para a nota: estado, enquadramento no mapa e cada ocorrência com a ação sugerida."""
+        emp = self._empresa_sel()
+        cf = self.conf.get(nota.get("id"), {}) if nota else {}
+        self.cf_finalidade.blockSignals(True)
+        self.cf_finalidade.clear()
+        if not nota or not emp:
+            self.cf_finalidade.blockSignals(False)
+            self.cf_estado.setText(""); self.cf_info.setText(""); self.cf_lista.setText("")
+            self.bt_nota_errada.setEnabled(False); self.bt_carta.setEnabled(False)
+            return
+        dados = regras.carregar()
+        fin_emp, fonte = regras.finalidade_efetiva(emp, "", {}, dados)
+        self.cf_finalidade.addItem(f"Da empresa ({fin_emp}{', padrão das regras' if fonte == 'padrão' else ''})", "")
+        for f in regras.FINALIDADES:
+            self.cf_finalidade.addItem(f, f)
+        propria = st.carregar_acompanhamento().get(nota.get("id"), {}).get("finalidade", "")
+        self.cf_finalidade.setCurrentIndex(max(self.cf_finalidade.findData(propria), 0))
+        self.cf_finalidade.blockSignals(False)
+
+        estado = cf.get("estado")
+        erros = [o for o in cf.get("ocorrencias", []) if o["resultado"] == "erro"]
+        alertas = [o for o in cf.get("ocorrencias", []) if o["resultado"] == "alerta"]
+        textos = {
+            "erro": f"✖ Nota errada — {len(erros)} problema(s): solicitar carta de correção ao fornecedor"
+                    + (f" · {len(alertas)} alerta(s)" if alertas else ""),
+            "alerta": f"⚠ {len(alertas)} alerta(s) para verificar",
+            "ok": "✔ XML conferido: nenhuma regra apontou problema",
+            "sem_xml": "Sem XML: baixe o XML (“Consultar XML”) para conferir a nota",
+            "sem_chave": "Sem chave de acesso: não é possível conferir o XML",
+            "xml_erro": f"⚠ {cf.get('erro', 'XML não pôde ser lido')}",
+        }
+        cor = self._cor_conf(estado)
+        self.cf_estado.setText(textos.get(estado, ""))
+        fundo = tema.prioridade("critica")[1] if estado == "erro" else tema.cor("alternada")
+        self.cf_estado.setStyleSheet(f"color:{cor}; font-weight:700; background:{fundo}; padding:5px 8px;"
+                                     f" border:1px solid {cor}; border-radius:4px;")
+        if cf.get("localidade"):
+            loc = regras.NOMES_LOCALIDADE.get(cf["localidade"], cf["localidade"])
+            self.cf_info.setText(f"Destinatário: {loc} · operação {'interestadual' if cf.get('interestadual') == 'Sim' else 'interna'}"
+                                 f" · SUFRAMA no XML: {cf.get('isuf') or '—'} · enquadramento: "
+                                 f"{', '.join(cf.get('enquadramento', [])) or '—'}")
+        else:
+            self.cf_info.setText(f"Finalidade usada: {cf.get('finalidade', fin_emp)}")
+        partes = []
+        for o in cf.get("ocorrencias", []):
+            c = tema.cor("erro") if o["resultado"] == "erro" else tema.cor("laranja")
+            marca = "✖" if o["resultado"] == "erro" else "⚠"
+            dets = "".join(f"<div style='margin-left:14px'>• {html.escape(d)}</div>" for d in o["detalhes"][:12])
+            if len(o["detalhes"]) > 12:
+                dets += f"<div style='margin-left:14px'>… e mais {len(o['detalhes']) - 12} item(ns)</div>"
+            acao = (f"<div style='margin-left:14px; color:{c}'><i>→ {html.escape(o['acao'])}</i></div>"
+                    if o.get("acao") else "")
+            partes.append(f"<div style='margin-top:4px'><b style='color:{c}'>{marca} {html.escape(o['nome'])}</b>"
+                          f"</div>{dets}{acao}")
+        self.cf_lista.setText("".join(partes))
+        self.cf_lista.setVisible(bool(partes))
+        self.bt_nota_errada.setEnabled(estado == "erro")
+        self.bt_carta.setEnabled(estado == "erro")
+
+    def _finalidade_nota_mudou(self, *_):
+        if not self.nota_atual:
+            return
+        st.salvar_finalidade_nota(self.nota_atual["id"], self.cf_finalidade.currentData() or "")
+        self.statusBar().showMessage("Finalidade da nota salva — conferência refeita.", 3000)
+        self._preencher_tabela()
+        self._preencher_geral()
+
+    def _registrar_nota_errada(self):
+        """Ação da equipe = Nota errada, com os problemas da conferência na observação."""
+        if not self.nota_atual:
+            return
+        cf = self.conf.get(self.nota_atual.get("id"), {})
+        problemas = regras.resumo_ocorrencias(cf, so_erros=True)
+        obs = self.a_obs.toPlainText().strip()
+        bloco = f"Conferência do XML ({datetime.now():%d/%m/%Y}):\n{problemas}"
+        if problemas and problemas not in obs:
+            obs = f"{obs}\n\n{bloco}".strip()
+        self.a_status.setCurrentText(st.STATUS_NOTA_ERRADA)
+        self.a_obs.setPlainText(obs)
+        if not self.a_resp.text().strip():
+            self.a_resp.setText(self.usuario)
+        self._salvar_acao()
+        self.statusBar().showMessage("Nota registrada como “Nota errada — solicitar carta de correção”.", 5000)
+
+    def _carta_correcao(self):
+        if not self.nota_atual:
+            return
+        cf = self.conf.get(self.nota_atual.get("id"), {})
+        texto = regras.texto_carta_correcao(cf, getattr(self, "dados_xml_atual", None), self.nota_atual)
+        dlg = QDialog(self); dlg.setWindowTitle("Pedido de carta de correção")
+        dlg.resize(820, 560)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel("Texto para enviar ao fornecedor (pode editar antes de copiar):"))
+        ed = QPlainTextEdit(texto); v.addWidget(ed, 1)
+        h = QHBoxLayout()
+        b_cp = QPushButton("Copiar texto"); b_cp.setObjectName("primario")
+        b_cp.clicked.connect(lambda: self._copiar_texto(ed.toPlainText(), "Texto copiado") or
+                             b_cp.setText("✔ Copiado"))
+        b_f = QPushButton("Fechar"); b_f.clicked.connect(dlg.accept)
+        h.addStretch(); h.addWidget(b_cp); h.addWidget(b_f); v.addLayout(h)
+        dlg.exec()
+
+    def _regras_alteradas(self):
+        regras.limpar_cache()
+        self._preencher_tabela()
+        self._preencher_geral()
+        self.statusBar().showMessage("Regras salvas — conferência refeita em todas as notas.", 5000)
+
     def _ver_nfe(self):
         d = getattr(self, "dados_xml_atual", None)
         if not self.nota_atual:
@@ -1227,17 +1420,20 @@ class Janela(QMainWindow):
             pr = [st.prioridade(n) for n in ativas]
             crit = sum(p in ("critica", "vencida") for p in pr)
             val = sum(st.br_para_float(n["grid"].get("Valor da Nota")) for n in ativas)
+            erradas = sum(c.get("estado") == "erro" for c in regras.conferir_empresa(e, ativas).values())
             r = self.t_geral.rowCount(); self.t_geral.insertRow(r)
             itens = [Item(e["Empresa"]), Item(e["Inscricao Suframa"]),
                      Item(len(ativas), len(ativas), Qt.AlignCenter), Item(crit, crit, Qt.AlignCenter),
                      Item(pr.count("atencao"), pr.count("atencao"), Qt.AlignCenter),
+                     Item(erradas, erradas, Qt.AlignCenter),
                      Item(sum(map(st.transporte_pendente, ativas)), sum(map(st.transporte_pendente, ativas)),
                           Qt.AlignCenter),
                      Item(st.float_para_br(val), val, Qt.AlignRight),
                      Item(st.formatar_data_hora(d.get("ultima_atualizacao")), d.get("ultima_atualizacao") or "")]
-            if crit:
-                itens[3].setForeground(QColor(tema.prioridade("critica")[0]))
-                f = itens[3].font(); f.setBold(True); itens[3].setFont(f)
+            for i_col, qtd, cor in ((3, crit, tema.prioridade("critica")[0]), (5, erradas, tema.cor("erro"))):
+                if qtd:
+                    itens[i_col].setForeground(QColor(cor))
+                    f = itens[i_col].font(); f.setBold(True); itens[i_col].setFont(f)
             itens[0].setData(Qt.UserRole + 1, e["Inscricao Suframa"])
             for c, it in enumerate(itens):
                 self.t_geral.setItem(r, c, it)
@@ -1256,6 +1452,7 @@ class Janela(QMainWindow):
             r = self.t_emp.rowCount(); self.t_emp.insertRow(r)
             for c, k in enumerate(st.CAMPOS_EMPRESA):
                 self.t_emp.setItem(r, c, Item("••••••••" if k == "Senha" else e[k]))
+            self.t_emp.setItem(r, len(st.CAMPOS_EMPRESA), Item(e.get("Finalidade") or "Padrão das regras"))
 
     def _nova_empresa(self):
         dlg = DialogoEmpresa(self)
@@ -1350,7 +1547,7 @@ class Janela(QMainWindow):
         self._ocupado(False)
         self._preencher_geral()
         if self.erros:
-            self.abas.setCurrentIndex(3)
+            self.abas.setCurrentWidget(self.w_log)
             QMessageBox.warning(self, "Atualização com erros", "\n".join(self.erros))
         else:
             self.statusBar().showMessage(getattr(self, "_msg_fim", "Atualização concluída."), 5000)
@@ -1397,8 +1594,13 @@ class Janela(QMainWindow):
               "Número de Inscrição na Suframa do Destinatário", "Indicação do Valor Total do ICMS Desonerado",
               'Indicação do Valor do ICMS Desonerado pelo Motivo "7-Suframa"',
               "Informações Complementares de Interesse do Contribuinte"]
-        cab = ["Prioridade", "Dias p/ vistoria"] + cg + cd + ["No portal", "Status interno", "Responsável", "Observação"]
+        cab = ["Prioridade", "Dias p/ vistoria"] + cg + cd + ["No portal", "Status interno", "Responsável", "Observação",
+                                                          "Conferência XML", "Finalidade", "Ocorrências", "Ação sugerida"]
         ws.append(cab)
+        conf = regras.conferir_empresa(emp, self._notas(), acomp)
+        ws_c = wb.create_sheet("Conferência")
+        ws_c.append(["Nº Nota Fiscal", "PIN", "Chave de acesso", "Remetente", "Dias p/ vistoria", "Resultado", "Regra",
+                     "Nível", "Itens", "Detalhe", "Ação sugerida", "Base / observação"])
         fills = {k: PatternFill("solid", fgColor=v[1].lstrip("#")) for k, v in CORES.items()}
         ws_i = wb.create_sheet("Itens")
         cab_i = None
@@ -1406,9 +1608,18 @@ class Janela(QMainWindow):
             g, d = n.get("grid", {}), n.get("detalhe", {})
             a = acomp.get(n.get("id"), {})
             p = st.prioridade(n)
+            cf = conf.get(n.get("id"), {})
+            acoes = list(dict.fromkeys(o["acao"] for o in cf.get("ocorrencias", []) if o.get("acao")))
             linha = [CORES[p][2], st.dias_restantes(n)] + [g.get(c, "") for c in cg] + [d.get(c, "") for c in cd] + \
                     ["Sim" if n.get("presente_no_portal", True) else "Não", a.get("status", "Pendente"),
-                     a.get("responsavel", ""), a.get("observacao", "")]
+                     a.get("responsavel", ""), a.get("observacao", ""),
+                     regras.rotulo_estado(cf), cf.get("finalidade", ""), regras.resumo_ocorrencias(cf), "\n".join(acoes)]
+            for o in cf.get("ocorrencias", []):
+                for det in o["detalhes"]:
+                    ws_c.append([g.get("Nº Nota Fiscal"), g.get("PIN"), st.so_digitos(d.get("Nº Chave de Acesso")),
+                                 g.get("Razão Social"), st.dias_restantes(n), regras.RESULTADOS.get(o["resultado"], ""),
+                                 o["nome"], regras.NIVEIS.get(o["nivel"], ""), ", ".join(o.get("itens", [])), det,
+                                 o.get("acao", ""), o.get("base", "")])
             linha[2 + cg.index("Valor da Nota")] = st.br_para_float(g.get("Valor da Nota"))
             ws.append(linha)
             for cel in ws[ws.max_row]:
@@ -1440,7 +1651,12 @@ class Janela(QMainWindow):
             if c in COLS_NUMERICAS_XML or c == "Valor da NF-e":
                 for cel in ws_x[get_column_letter(i)][1:]:
                     cel.number_format = "#,##0.00##"
-        for sh in (ws, ws_i, ws_x):
+        vermelho = PatternFill("solid", fgColor="FDE2E2"); amarelo = PatternFill("solid", fgColor="FEF3C7")
+        for linha_c in ws_c.iter_rows(min_row=2):
+            preenchimento = vermelho if linha_c[5].value == regras.RESULTADOS["erro"] else amarelo
+            for cel in linha_c:
+                cel.fill = preenchimento
+        for sh in (ws, ws_i, ws_x, ws_c):
             for cel in sh[1]:
                 cel.font = Font(bold=True, color="FFFFFF"); cel.fill = PatternFill("solid", fgColor=VERDE.lstrip("#"))
             for i, col in enumerate(sh.columns, 1):
@@ -1453,6 +1669,15 @@ class Janela(QMainWindow):
         self.statusBar().showMessage(f"Excel salvo: {caminho}", 6000)
 
     def closeEvent(self, ev):
+        if self.aba_regras.tem_alteracoes():
+            caixa = QMessageBox(self); caixa.setWindowTitle("Sair"); caixa.setIcon(QMessageBox.Question)
+            caixa.setText("Há alterações não salvas na aba Regras. Salvar antes de sair?")
+            b_salvar = caixa.addButton("Salvar", QMessageBox.AcceptRole)
+            caixa.addButton("Sair sem salvar", QMessageBox.DestructiveRole)
+            b_cancelar = caixa.addButton("Cancelar", QMessageBox.RejectRole)
+            caixa.exec()
+            if caixa.clickedButton() is b_cancelar or (caixa.clickedButton() is b_salvar and not self.aba_regras.salvar()):
+                ev.ignore(); return
         if self.thread:
             if QMessageBox.question(self, "Sair", "Há uma atualização em andamento. Cancelar e sair?") != QMessageBox.Yes:
                 ev.ignore(); return

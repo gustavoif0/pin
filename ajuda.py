@@ -8,12 +8,23 @@ from __future__ import annotations
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QHBoxLayout, QListWidget, QPushButton, QSplitter, QTextBrowser, QVBoxLayout,
+    QCheckBox, QDialog, QHBoxLayout, QListWidget, QMenu, QPushButton, QSplitter, QTextBrowser, QVBoxLayout,
 )
 
 import tema
 
 _CONFIG = ("Bemol", "LiberacaoPIN")
+
+_TITULOS_TUTORIAIS = (
+    "Escolha a empresa", "Atualizar a empresa", "Atualizar todas", "Navegador oculto",
+    "Resumo da empresa", "Filtros e busca", "XML pendentes", "Lista de notas", "Ação da equipe",
+    "Conferência do XML", "XML da nota", "Abrir no SIMNAC", "Exportar Excel", "Visão geral", "Todas as empresas",
+    "Empresas", "Cadastrar empresa", "Regras", "Criar uma regra", "Log", "De volta ao painel", "Ajuda", "Tema",
+)
+
+
+def _itens_tutoriais():
+    return [(titulo, None) for titulo in _TITULOS_TUTORIAIS]
 
 # (título no menu, conteúdo em HTML simples)
 TOPICOS = [
@@ -28,8 +39,8 @@ e ajuda a equipe a acompanhar cada uma até a liberação.</p>
 <li>No <i>Painel da empresa</i>, veja as notas por <b>prioridade</b> e clique numa nota para ver os detalhes.</li>
 <li>Registre o que foi feito em <b>Ação da equipe</b>.</li>
 </ol>
-<p>Prefere ver na prática? Clique em <b>▶ Tutorial guiado</b>, aqui embaixo: o app mostra, passo a passo,
-onde clicar.</p>
+<p>Prefere ver na prática? Use <b>▶ Tutoriais guiados</b>, aqui embaixo. O resumo apresenta as principais funções;
+o menu também abre diretamente o tutorial de cada atividade, sem percorrer as outras.</p>
 <p>Use os tópicos ao lado para conhecer cada parte. Esta ajuda abre a qualquer momento pelo botão
 <b>❓ Ajuda</b> ou pela tecla <b>F1</b>.</p>
 """),
@@ -38,6 +49,9 @@ onde clicar.</p>
 <p>Na aba <i>Empresas</i> fica o cadastro das empresas acompanhadas.</p>
 <ul>
 <li><b>+ Nova empresa</b>: informe nome, Inscrição Suframa, login e senha de acesso.</li>
+<li><b>Finalidade</b>: para que a empresa compra (comercialização, industrialização, uso e consumo ou ativo).
+Ela decide o que o mapa dos incentivos considera isento na conferência do XML. Ex.: comércio = Comercialização;
+geração de energia = Uso e consumo. Em branco, vale a finalidade padrão da aba <i>Regras</i>.</li>
 <li><b>Editar</b> (ou duplo clique na linha): altera os dados.</li>
 <li><b>Excluir</b>: tira a empresa do cadastro. O histórico de notas e os XML continuam guardados.</li>
 </ul>
@@ -109,6 +123,36 @@ começando pelas mais urgentes. Até 200 notas por vez; o que passar disso fica 
 <li><b>Abrir XML</b> abre o arquivo; <b>Abrir pasta</b> mostra onde os XML da empresa ficam guardados.</li>
 </ul>
 """),
+    ("✅ Conferência e regras", """
+<h2>Conferência do XML e regras</h2>
+<p>Quando a nota tem XML, o app <b>confere os campos direto do XML</b> e mostra o resultado na coluna
+<b>Conferência XML</b>, no cartão <b>Notas erradas</b> e no detalhe da nota:</p>
+<ul>
+<li><b>✖ Nota errada</b> (vermelho): algo impede a liberação. Ex.: <b>pedido de compra vazio</b> ou
+<b>desoneração do ICMS sem motivo 7 (SUFRAMA)</b>. A ação sugerida é <b>solicitar carta de correção</b>.</li>
+<li><b>⚠ Alerta</b> (laranja): vale verificar. Ex.: pelo mapa a operação é isenta, mas o fornecedor destacou o imposto.</li>
+<li><b>✔ OK</b>: nenhuma regra apontou problema.</li>
+</ul>
+<h3>No detalhe da nota</h3>
+<ul>
+<li><b>Finalidade da entrada</b>: vem do cadastro da empresa; troque só para esta nota se precisar.</li>
+<li><b>Registrar como Nota errada</b>: grava o status <i>Nota errada — solicitar carta de correção</i> com os problemas
+na observação.</li>
+<li><b>Texto da carta de correção</b>: monta o e-mail para o fornecedor, pronto para copiar.</li>
+</ul>
+<h3>Aba Regras</h3>
+<ul>
+<li><b>Regras de conferência</b>: crie (<b>+ Nova regra</b>), edite, duplique, desative ou exclua. Cada regra tem
+condições sobre campos do XML (da nota ou de cada item), ligadas por <b>E</b> / <b>OU</b>, e o resultado
+(<i>Nota errada</i> ou <i>Alerta</i>) com a ação sugerida.</li>
+<li><b>Mapa de incentivos</b>: o que é isento (ICMS, IPI, PIS/COFINS, II) por localidade (ZFM, ALC, Amazônia Ocidental),
+origem (nacional/estrangeira) e finalidade — conforme o mapa da SUFRAMA.</li>
+<li><b>Municípios</b> e <b>NCM com restrição</b>: onde fica cada área e os produtos sem incentivo (armas, fumo,
+bebidas alcoólicas, automóveis, perfumaria…).</li>
+<li>Nada vale até clicar em <b>Salvar alterações</b>. <b>Exportar…</b> / <b>Importar…</b> compartilham as regras com a
+equipe; <b>Restaurar padrão…</b> volta ao original.</li>
+</ul>
+"""),
     ("🗂 Visão geral", """
 <h2>Visão geral</h2>
 <p>A aba <i>Visão geral</i> mostra <b>todas as empresas lado a lado</b>: notas aguardando, críticas, em atenção,
@@ -117,9 +161,10 @@ transporte pendente, valor total e data da última atualização.</p>
 """),
     ("📊 Exportar Excel", """
 <h2>Exportar Excel</h2>
-<p>O botão <b>Exportar Excel</b>, no topo, gera uma planilha da empresa escolhida com três abas:</p>
+<p>O botão <b>Exportar Excel</b>, no topo, gera uma planilha da empresa escolhida com quatro abas:</p>
 <ul>
-<li><b>Notas</b>: uma linha por nota, com prioridade, dados da nota e a ação da equipe.</li>
+<li><b>Notas</b>: uma linha por nota, com prioridade, dados da nota, a ação da equipe e o resultado da conferência.</li>
+<li><b>Conferência</b>: uma linha por problema encontrado no XML (regra, itens, detalhe e ação sugerida).</li>
 <li><b>Itens</b>: os itens de cada nota.</li>
 <li><b>Itens XML</b>: os itens lidos do XML, com NCM, CFOP, valores e impostos.</li>
 </ul>
@@ -135,7 +180,7 @@ quantas notas foram lidas, quantos XML vieram e o que deu errado, se algo der.</
 <h2>Tema e atalhos</h2>
 <ul>
 <li><b>🌙 Escuro / ☀ Claro</b> (canto direito, ao lado da ajuda): troca o visual. A escolha fica salva.</li>
-<li><b>F1</b>: abre esta ajuda (e, por ela, o <b>▶ Tutorial guiado</b>).</li>
+<li><b>F1</b>: abre esta ajuda (e, por ela, os tutoriais guiados de cada atividade).</li>
 <li><b>Esc</b>: sai do tutorial guiado a qualquer momento.</li>
 <li><b>Ctrl+Shift+T</b>: troca o tema.</li>
 <li><b>Duplo clique numa nota</b>: abre a NF-e completa.</li>
@@ -151,6 +196,8 @@ tente mais tarde.</p>
 <p><b>Os dias mudaram sem eu atualizar.</b> É esperado: eles são recalculados todo dia a partir da data limite.</p>
 <p><b>Excluí uma empresa por engano.</b> Cadastre de novo com a mesma Inscrição Suframa: o histórico volta a aparecer.</p>
 <p><b>Uma nota sumiu da lista.</b> Ela pode ter saído do portal. Marque <b>Mostrar notas que saíram do portal</b>.</p>
+<p><b>A conferência aponta algo que não é erro para nós.</b> Na aba <i>Regras</i>, edite a regra (ou desmarque
+<b>Ativa</b>) e clique em <b>Salvar alterações</b>. Se for só a finalidade, ajuste no cadastro da empresa ou na nota.</p>
 """),
 ]
 
@@ -187,9 +234,17 @@ class DialogoAjuda(QDialog):
         self.chk.setChecked(deve_mostrar_ao_abrir())
         self.chk.toggled.connect(_salvar_mostrar_ao_abrir)
         self.pediu_tutorial = False
-        bt_tut = QPushButton("▶ Tutorial guiado")
-        bt_tut.setToolTip("Mostra, passo a passo e na própria tela, onde clicar")
-        bt_tut.clicked.connect(self._tutorial)
+        self.tutorial_id = "resumo"
+        bt_tut = QPushButton("▶ Tutoriais guiados ▾")
+        bt_tut.setToolTip("Escolha o resumo ou um tutorial direto de cada atividade")
+        menu_tut = QMenu(bt_tut)
+        resumo = menu_tut.addAction("Resumo das principais funções")
+        resumo.triggered.connect(lambda: self._tutorial("resumo"))
+        menu_tut.addSeparator()
+        for i, (titulo, _) in enumerate(_itens_tutoriais()):
+            acao = menu_tut.addAction(titulo)
+            acao.triggered.connect(lambda _=False, n=i: self._tutorial(f"atividade:{n}"))
+        bt_tut.setMenu(menu_tut)
         bt_ant = QPushButton("◀ Anterior"); bt_ant.clicked.connect(lambda: self._ir(-1))
         bt_prox = QPushButton("Próximo ▶"); bt_prox.clicked.connect(lambda: self._ir(1))
         bt_ok = QPushButton("Fechar"); bt_ok.setObjectName("primario"); bt_ok.clicked.connect(self.accept)
@@ -201,8 +256,9 @@ class DialogoAjuda(QDialog):
         self.menu.currentRowChanged.connect(self._mostrar)
         self.menu.setCurrentRow(topico)
 
-    def _tutorial(self):
+    def _tutorial(self, tutorial_id="resumo"):
         self.pediu_tutorial = True
+        self.tutorial_id = tutorial_id
         self.accept()
 
     def _ir(self, passo):

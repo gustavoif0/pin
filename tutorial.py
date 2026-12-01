@@ -263,7 +263,7 @@ class Tutorial(QWidget):
 
 
 def passos_padrao(j) -> list[Passo]:
-    """Roteiro do tutorial para a janela principal (objeto Janela do app)."""
+    """Passos detalhados, cada um disponível como tutorial independente."""
     R = lambda *w: (lambda: rect_de(j, *w))
     aba = lambda i: (lambda: rect_aba(j, j.abas, i))
     ir = lambda i: (lambda: j.abas.setCurrentIndex(i))
@@ -282,10 +282,11 @@ def passos_padrao(j) -> list[Passo]:
         Passo("Navegador oculto", "Marcado, a busca acontece sem abrir janela. Desmarque para acompanhar na tela.",
               R(j.chk_oculto)),
         Passo("Resumo da empresa", "Os cartões mostram quantas notas aguardam confirmação, quantas são críticas, "
-              "em atenção, com transporte pendente e sem ação da equipe.",
-              R(j.c_total, j.c_crit, j.c_aten, j.c_transp, j.c_pend)),
-        Passo("Filtros e busca", "Procure por NF, remetente, CNPJ, PIN ou chave e filtre por prioridade ou status.",
-              R(j.f_busca, j.f_prior, j.f_status, j.f_fora)),
+              "em atenção, erradas na conferência do XML, com transporte pendente e sem ação da equipe.",
+              R(j.c_total, j.c_crit, j.c_aten, j.c_errada, j.c_transp, j.c_pend)),
+        Passo("Filtros e busca", "Procure por NF, remetente, CNPJ, PIN ou chave e filtre por prioridade, status ou "
+              "resultado da conferência do XML (ex.: só as notas erradas).",
+              R(j.f_busca, j.f_prior, j.f_status, j.f_conf, j.f_fora)),
         Passo("XML pendentes", "Baixa de uma vez o XML das notas que ainda não têm, começando pelas mais urgentes "
               "(até 200 por vez).", R(j.bt_xml_lote)),
         Passo("Lista de notas", ("Cada linha é uma nota. A cor indica a prioridade: vermelho é crítica, amarelo é "
@@ -294,6 +295,10 @@ def passos_padrao(j) -> list[Passo]:
               R(j.tabela), executa=tem_notas),
         Passo("Ação da equipe", "Registre o status da nota, quem está cuidando e uma observação. "
               "“Salvar ação” guarda no histórico.", R(j.grupo_acao), preparar=rolar_para(j.grupo_acao)),
+        Passo("Conferência do XML", "O app confere o XML da nota pelas regras: pedido de compra vazio, motivo da "
+              "desoneração diferente de 7 e o mapa dos incentivos. “Nota errada” traz a ação sugerida; use "
+              "“Texto da carta de correção” para pedir a correção ao fornecedor.", R(j.grupo_conf),
+              preparar=rolar_para(j.grupo_conf)),
         Passo("XML da nota", "Resumo do XML da nota. “Ver NF-e completa” mostra tudo (itens, impostos e todos os "
               "campos); “Consultar XML” baixa o XML só desta nota.", R(j.grupo_xml), preparar=rolar_para(j.grupo_xml)),
         Passo("Abrir no SIMNAC", "Abre o acesso da empresa já na tela certa para confirmar o recebimento ou recusar "
@@ -306,10 +311,35 @@ def passos_padrao(j) -> list[Passo]:
         Passo("Empresas", "Clique nesta aba para ver o cadastro das empresas.", aba(2), executa=True),
         Passo("Cadastrar empresa", "Use “+ Nova empresa” para cadastrar; “Editar” e “Excluir” ficam ao lado.",
               R(j.bt_nova_emp), preparar=ir(2)),
+        Passo("Regras", "Clique nesta aba para ver e editar as regras de conferência do XML e o mapa dos incentivos.",
+              aba(j.abas.indexOf(j.aba_regras)), executa=True),
+        Passo("Criar uma regra", "Use “+ Nova regra” para criar a sua: escolha o campo do XML, a condição e se o "
+              "resultado é “Nota errada” ou “Alerta”. As outras sub-abas editam o mapa, os municípios e os NCM. "
+              "Nada vale até clicar em “Salvar alterações”.", R(j.aba_regras.bt_nova_regra),
+              preparar=lambda: (j.abas.setCurrentWidget(j.aba_regras), j.aba_regras.sub.setCurrentIndex(0))),
         Passo("Log", "Clique nesta aba: ela mostra o passo a passo da última atualização e os erros, se houver.",
-              aba(3), executa=True),
+              aba(j.abas.indexOf(j.w_log)), executa=True),
         Passo("De volta ao painel", "Clique para voltar ao painel da empresa.", aba(0), executa=True),
         Passo("Ajuda", "O manual rápido fica aqui (ou na tecla F1). Por ele você também refaz este tutorial.",
               R(j.bt_ajuda)),
         Passo("Tema", "Troca entre o visual claro e o escuro.", R(j.bt_tema)),
     ]
+
+
+def passos_resumo(j) -> list[Passo]:
+    """Apresentação curta das áreas principais do aplicativo."""
+    R = lambda *w: (lambda: rect_de(j, *w))
+    return [
+        Passo("Painel da empresa", "Escolha uma empresa e atualize as notas. Os cartões e a lista mostram o que precisa de atenção.", R(j.combo, j.bt_atualizar, j.c_total, j.tabela)),
+        Passo("Encontre o que precisa", "Use a busca e os filtros para localizar notas por número, remetente, PIN, prioridade ou status.", R(j.f_busca, j.f_prior, j.f_status)),
+        Passo("Acompanhe cada nota", "Selecione uma nota para consultar seus dados, XML e registrar a ação da equipe.", R(j.grupo_acao, j.grupo_xml)),
+        Passo("Conferência do XML", "Cada nota é conferida pelo XML: pedido vazio ou motivo da desoneração diferente de 7 viram “Nota errada”, com a ação sugerida.", R(j.grupo_conf),
+              preparar=lambda: (j.abas.setCurrentIndex(0), j.sc_detalhe.ensureWidgetVisible(j.grupo_conf, 10, 10))),
+        Passo("Outras áreas", "Acesse a visão geral das empresas, o cadastro, as regras de conferência e o log pelas abas.", lambda: rect_aba(j, j.abas, 1)),
+        Passo("Ajuda e preferências", "A ajuda reúne os tutoriais de cada atividade. O botão ao lado troca o tema.", R(j.bt_ajuda, j.bt_tema)),
+    ]
+
+
+def tutoriais_individuais(j) -> list[tuple[str, list[Passo]]]:
+    """Retorna um tutorial curto e independente para cada atividade do roteiro detalhado."""
+    return [(p.titulo, [p]) for p in passos_padrao(j)]

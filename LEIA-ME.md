@@ -6,16 +6,17 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 ## Como rodar
 1. Dê duplo clique em `INICIAR.bat` (instala as dependências na primeira vez).
    Ou: `pip install -r requirements.txt` e depois `python app.py`.
-2. Aba **Empresas** → **+ Nova empresa** (Empresa, Inscrição Suframa, Login, Senha).
+2. Aba **Empresas** → **+ Nova empresa** (Empresa, Inscrição Suframa, Login, Senha e **Finalidade** — usada no
+   mapa dos incentivos; em branco vale a finalidade padrão da aba **Regras**).
 3. Escolha a empresa no topo → **⟳ Atualizar empresa** (ou **Atualizar todas**).
 
 ## Ajuda dentro do app
 - Botão **❓ Ajuda** (canto direito da linha das abas) ou tecla **F1**: manual rápido com o que cada parte faz
   e como usar. Texto em `ajuda.py`. A caixa “Mostrar esta ajuda ao abrir o app” faz a ajuda abrir sempre.
-- **▶ Tutorial guiado** (na janela de ajuda): escurece a tela e ilumina, passo a passo, onde clicar (efeito
-  holofote); espera o clique do usuário para seguir. Em botões que executariam algo, o clique só avança o
-  tutorial — nada é executado. No fim: **Entendi** ou **Fazer novamente**. **Esc** sai a qualquer momento.
-  Roteiro em `tutorial.py` (`passos_padrao`).
+- **▶ Tutoriais guiados** (na janela de ajuda): o resumo apresenta as principais funções. O menu também permite
+  abrir diretamente o tutorial de cada atividade, sem percorrer as demais. O holofote mostra onde clicar;
+  em botões que executariam algo, o clique só avança — nada é executado. **Esc** sai a qualquer momento.
+  Roteiros em `tutorial.py`.
 - Na **primeira abertura** o app sugere o tutorial (Fazer o tutorial / Ver a ajuda / Agora não).
 
 ## Arquivos
@@ -26,7 +27,8 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 | `dados/empresas/<inscrição>/XML/<chave>.xml` | XML das NF-e baixados do consultadanfe.com |
 | `dados/empresas/<inscrição>/XML/<chave>.json` | Todos os campos importados do XML (`nfe_xml.py`): árvore completa, resumo e itens com impostos |
 | `dados/empresas/<inscrição>/xml_downloads.json` | Data/hora do download de cada XML |
-| `dados/acompanhamento.json` | Ações da equipe por nota (status, responsável, observação, histórico) |
+| `dados/acompanhamento.json` | Ações da equipe por nota (status, responsável, observação, histórico) e a finalidade ajustada na nota |
+| `dados/regras.json` | Regras de conferência do XML, mapa dos incentivos, municípios, NCM com restrição e configuração (aba **Regras**). Se não existir, valem os padrões de `regras.py` |
 | `config.json` | `navegador` (`edge`/`chrome`), `driver_path` (vazio = baixa automático), `headless`, `timeout_login_seg`, `baixar_xml` (`true`/`false`), `limite_xml_consulta` (padrão 200), `timeout_xml_lote_seg` (padrão 300) |
 
 > A pasta `dados/` tem login, senha e notas das empresas: está no `.gitignore` e **nunca** deve ir para o repositório.
@@ -39,6 +41,37 @@ do SIMNAC, salva em JSON com data/hora da última atualização e mostra um pain
 - Notas que somem do portal (recebimento confirmado, recusa…) não são apagadas: ficam marcadas como “Saiu do portal” com a data.
 - O app **não** confirma recebimento nem recusa NF-e no portal: use **Abrir no SIMNAC** (abre o navegador já logado
   na tela certa) e registre o que foi feito em **Ação da equipe**.
+
+## Conferência do XML (regras + mapa dos incentivos)
+Toda nota com XML é conferida **direto do XML** (`regras.py`). O resultado aparece na coluna **Conferência XML**,
+no cartão **Notas erradas**, no filtro **Todas as conferências** e no grupo **Conferência do XML** do detalhe da nota.
+
+- **✖ Nota errada** (erro) → ação sugerida: *solicitar carta de correção*. Regras padrão:
+  - **Pedido de compra vazio** — `xPed` do item vazio (e sem `compra/xPed` na nota).
+  - **Desoneração do ICMS sem motivo 7** — item com CST 40 ou com `vICMSDeson` > 0 e `motDesICMS` ≠ 7 (SUFRAMA).
+  - **Inscrição SUFRAMA** do destinatário vazia no XML ou diferente da inscrição da empresa.
+- **⚠ Alerta** (verificar) — regras do **Mapa dos Incentivos Fiscais (ZFM, ALC e AOC)**:
+  ICMS isento pelo mapa mas destacado; desoneração motivo 7 sem isenção prevista; IPI ou PIS/COFINS destacados quando
+  o mapa prevê benefício; NCM com restrição (nota 7: armas, fumo, bebidas alcoólicas, automóveis, perfumaria…);
+  destinatário fora da área incentivada.
+- O **mapa** decide o que é isento por **localidade** do destinatário (código IBGE do município: ZFM, ALC ou demais
+  municípios de AM/AC/RO/RR = Amazônia Ocidental), **origem** do item (`orig` 1, 2, 6, 7 = estrangeira) e
+  **finalidade** da entrada (cadastro da empresa; pode ser trocada nota a nota). A isenção do ICMS só vale em operação
+  interestadual (Conv. ICM 65/88 / Conv. ICMS 52/92) — configurável.
+- No detalhe: **Registrar como Nota errada** (status *Nota errada — solicitar carta de correção* + problemas na
+  observação) e **Texto da carta de correção** (e-mail pronto para o fornecedor).
+- **Excel**: colunas de conferência na aba *Notas* e aba **Conferência** (uma linha por problema).
+- **Visão geral**: coluna *Notas erradas (XML)* por empresa.
+
+### Aba Regras (editável)
+- **Regras de conferência**: criar, editar, duplicar, desativar, excluir e ordenar. Cada regra: nível (nota ou item),
+  condições sobre campos do XML ligadas por **E/OU** (E vale antes de OU), resultado (*Nota errada* ou *Alerta*),
+  ação sugerida e base legal. Operadores: vazio, preenchido, igual, diferente, na lista, fora da lista, contém,
+  começa com, maior/menor, expressão regular. Ex.: “pedido não começa com 45” → Nota errada.
+- **Mapa de incentivos**, **Municípios**, **NCM com restrição** e **Configuração** (finalidade padrão, origens
+  estrangeiras, UFs da AOC, ICMS só interestadual).
+- Nada é gravado até **Salvar alterações**. **Exportar… / Importar…** compartilham as regras (.json);
+  **Restaurar padrão…** volta só as regras padrão (mantém as criadas pela equipe) ou tudo.
 
 ## Tema claro / escuro
 - Botão **🌙 Escuro / ☀ Claro** no canto direito da linha das abas (ou **Ctrl+Shift+T**).
