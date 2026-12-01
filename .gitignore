@@ -29,3 +29,28 @@ checar_ambiente.py
 git_diagnostico*.bat
 fazer_commits.bat
 _commit_tmp/
+
+# ---- Proteção extra para dados de empresa (mesmo fora de dados/) ----
+Inscricoes_Suframa*.json
+acompanhamento*.json
+notas*.json
+xml_downloads*.json
+*.xml
+*.pdf
+*.zip
+*.csv
+~$*
+
+# Pastas de backup/cópia que costumam ter dados reais
+*backup*/
+*Backup*/
+
+# Ambiente e segredos
+.env
+.env.*
+*.log
+
+# Drivers de navegador e builds (PyInstaller)
+*driver*.exe
+build/
+dist/

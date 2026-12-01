@@ -1,0 +1,9 @@
+# Fim de linha: no repositório fica LF; no Windows o git entrega CRLF (como os arquivos já estão)
+* text=auto
+*.py text diff=python
+*.md text
+*.json text
+*.bat text eol=crlf
+*.png binary
+*.ico binary
+*.xlsx binary
